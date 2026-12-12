@@ -37,6 +37,14 @@ ENABLE = {
     "qwen2511": False,  # Qwen Image Edit 2511 + Lightning LoRA (~19 GB).
                         # Older edit model, 3 reference slots against 2.1's
                         # ten. Switch on only if you still use it.
+    "ltx_dfr":  True,   # LTX-2.5 DFR extras: the keyframe-detailing IC-LoRA
+                        # and the temporal upscaler. This is the three-pass
+                        # workflow that holds faces together — see README.
+                        # Needs "ltx" on as well.
+    "ltx_dfr_bf16": False,  # The bf16 text encoders the DFR template names
+                        # (~34 GB). You already have the same 12B encoder at
+                        # int8 from "ltx"; point the CLIPLoader at that and
+                        # leave this off unless you see a quality difference.
 }
 
 HF = "https://huggingface.co/{repo}/resolve/main/{path}"
@@ -52,6 +60,21 @@ GROUPS = {
         ("vae", "Lightricks/LTX-2.5", "vae/ltx-2.5-audio-vae-bf16.safetensors"),
         ("latent_upscale_models", "Lightricks/LTX-2.5",
          "latent_upscale_models/ltx-2.5-latent-spatial-upscaler-x2-bf16-1.0.safetensors"),
+    ],
+    "ltx_dfr": [
+        # The IC-LoRA that does the keyframe detailing. This IS DFR.
+        ("loras", "Lightricks/LTX-2.5-22b-IC-LoRA-Pixel-Spatial-Upscaler",
+         "ltx-2.5-22b-ic-lora-pixel-spatial-upscaler-x2-1.0.safetensors"),
+        # Stage 3 only (24 -> 48 fps). Leave the stage off for dark scenes:
+        # it ghosts. The file is small, so pull it either way.
+        ("latent_upscale_models", "Lightricks/LTX-2.5",
+         "latent_upscale_models/ltx-2.5-latent-temporal-upscaler-x2-bf16-1.0.safetensors"),
+    ],
+    "ltx_dfr_bf16": [
+        ("text_encoders", "Lightricks/LTX-2.5",
+         "text_encoders/gemma4-12b-with-proj-ltx-2.5-bf16.safetensors"),
+        ("text_encoders", "Comfy-Org/gemma-4",
+         "text_encoders/gemma4_e2b_it_bf16.safetensors"),
     ],
     "h3": [
         ("text_encoders", "Comfy-Org/MiniMax-H3",

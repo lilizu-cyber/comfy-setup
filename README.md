@@ -1,7 +1,7 @@
 # comfy-setup
 
 Everything a fresh Vast.ai box needs to become a working ComfyUI: the
-models, and 35 workflows already configured for them.
+models, and 36 workflows already configured for them.
 
 `vast_agent.py` in this repo finds a GPU on Vast.ai, rents it on your
 say-so, and the machine then clones this repo and sets itself up. It all
@@ -47,7 +47,9 @@ defaults, roughly 20 minutes on a fast host.
 Copied to `ComfyUI/user/default/workflows/`, where the Workflows panel
 finds them. The ltx / h3 / qwen folders show as groups.
 
-**`ltx/`** (3) — vertical 720 x 1280, 5 s, 24 fps, prompt enhancer off.
+**`ltx/`** (4) — vertical 720 x 1280, 5 s, 24 fps, prompt enhancer off.
+Includes `ltx2.5_dfr_i2v.json`, the three-pass workflow — use it for
+anything with a face in it.
 **`h3/`** (5) — reference-to-video: the ComfyUI template plus Pixaroma's
 two- and three-image versions, each with a vertical variant.
 **`qwen/`** (27) — text-to-image, one-image edit, multi-image edit,
@@ -70,6 +72,40 @@ consistency LoRA, transparent PNG.
   VAE, different precision, and int8 is what the installer pulls.
 - **H3 vertical variants**: 768 x 1344.
 - **Qwen**: unchanged.
+
+## Face drift, and what fixes it
+
+LTX-2.5 does not hold a person's identity reliably through a clip. Only a
+character LoRA fixes that properly, and LTX-2.3 ID-LoRAs don't carry over —
+an IC-LoRA only works with the model version it was trained on.
+
+What helps, in order of effect:
+
+1. **Use DFR** (`ltx2.5_dfr_i2v.json`). Three passes: half-size at 8 steps,
+   then spatial x2 with the detailing IC-LoRA at 3 steps, then an optional
+   temporal x2. The detailing pass is what keeps faces together.
+2. **Start image decides most of it.** Face at least a quarter of the frame
+   height for a close-up. Generate it at or above output size in the same
+   9:16 aspect (768 x 1376 -> video 704 x 1280). No crop, no stretch. One
+   even light source.
+3. **Generate 4-5 s, use the middle 2-3 s.** The start is stiff and the end
+   drifts. If the face goes at the end, cut earlier or cut away and return.
+4. **Prompt for it**: one paragraph under 200 words, describe what happens
+   *next*, simple plausible motion, gentle camera. Add "her face stays
+   steady, only small natural head movements" when the face is the subject.
+   Emotion through physical cues, not labels.
+5. **Use `ltx-2.5-video-vae-bf16`, never the conv VAE** — the conv build is
+   lighter but softer on faces and text. The installer pulls the right one.
+6. **Tiled decode off** unless you run out of memory; it costs fine detail.
+
+For **face close-ups with speech, use H3 with face references instead.**
+LTX is for wide shots, action, product, environment and transitions.
+
+DFR stage 3 (temporal) ghosts on dark or low-contrast scenes — leave it off
+there, and off generally while testing.
+
+**VRAM**: DFR wants about 48 GB to run comfortably (A6000, L40S, RTX 6000
+Ada). On 24 GB it offloads and crawls, the way H3 did.
 
 ## The multiple-of-64 rule (H3 only)
 

@@ -45,12 +45,20 @@ SETUP_REPO = "https://github.com/lilizu-cyber/comfy-setup.git"
 WORKFLOW_DIR = "/workspace/ComfyUI/user/default/workflows"
 
 # What counts as a machine worth renting.
+# The cards to accept, best first. 48 GB comes first on purpose: LTX-2.5 DFR
+# and H3 reference-to-video both offload on 24 GB and crawl (H3 took 352s a
+# clip). A6000 and L40S hold them in VRAM for a few cents more an hour.
+# Use --gpu to override, e.g. --gpu "RTX 4090" for Qwen stills.
+GPUS = ["RTX A6000", "L40S", "RTX 6000 Ada", "RTX 5090", "RTX 4090"]
+
 RULES = {
-    "gpu_name":     "RTX 5090",
+    "gpu_name":     GPUS,
     "max_dph":      0.90,    # dollars per hour, all in
+    "min_vram_gb":  40,      # DFR and H3 want 48; 40 lets a 48 GB card
+                             # through whatever the host reports
     "min_ram_gb":   48,      # system RAM, not VRAM
-    "min_disk_gb":  200,     # the models alone are ~105 GB
-    "min_down_mbps": 500,    # 105 GB over a slow link is an hour of paying
+    "min_disk_gb":  200,     # the models alone are ~150 GB now
+    "min_down_mbps": 500,    # 150 GB over a slow link is an hour of paying
     "min_reliability": 0.98,
 }
 
@@ -106,13 +114,18 @@ touch /workspace/SETUP_DONE
 
 
 def cmd_search(args):
+    gpus = args.gpu or RULES["gpu_name"]
+    max_dph = args.max_price or RULES["max_dph"]
+    # A named card is the user's call: don't also hold it to the 48 GB floor.
+    vram = 0 if args.gpu else RULES["min_vram_gb"]
     q = {
         "rentable": {"eq": True},
         "rented": {"eq": False},
         "verified": {"eq": True},
         "num_gpus": {"eq": 1},
-        "gpu_name": {"in": [RULES["gpu_name"]]},
-        "dph_total": {"lte": RULES["max_dph"]},
+        "gpu_name": {"in": gpus},
+        "gpu_ram": {"gte": vram * 1024},                     # API is in MB
+        "dph_total": {"lte": max_dph},
         "cpu_ram": {"gte": RULES["min_ram_gb"] * 1024},      # API is in MB
         "disk_space": {"gte": RULES["min_disk_gb"]},
         "inet_down": {"gte": RULES["min_down_mbps"]},
@@ -123,8 +136,8 @@ def cmd_search(args):
     }
     offers = api("/bundles/", "POST", q).get("offers", [])
     if not offers:
-        print(f"Nothing matching: {RULES['gpu_name']} under "
-              f"${RULES['max_dph']}/hr with {RULES['min_ram_gb']}GB RAM, "
+        print(f"Nothing matching: {'/'.join(gpus)} under "
+              f"${max_dph}/hr with {RULES['min_ram_gb']}GB RAM, "
               f"{RULES['min_disk_gb']}GB disk, {RULES['min_down_mbps']}Mbps.")
         print("Loosen a rule in RULES, or wait — supply moves hourly.")
         return 0
@@ -234,6 +247,11 @@ def main():
 
     s = sub.add_parser("search", help="list machines worth renting")
     s.add_argument("--limit", type=int, default=10)
+    s.add_argument("--gpu", action="append", metavar="NAME",
+                   help='only this card, repeatable. e.g. --gpu "RTX 4090" '
+                        "for Qwen stills, where 24 GB is plenty and cheaper.")
+    s.add_argument("--max-price", type=float, metavar="DPH",
+                   help="override the $/hr ceiling for this search")
     s.set_defaults(fn=cmd_search)
 
     r = sub.add_parser("rent", help="rent an offer and let it set itself up")

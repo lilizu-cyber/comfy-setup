@@ -3,8 +3,25 @@
 Everything a fresh Vast.ai box needs to become a working ComfyUI: the
 models, and 35 workflows already configured for them.
 
-Used by `vast_agent.py`, whose onstart script clones this repo, runs the
-installer and copies the workflows into ComfyUI. It all works by hand too.
+`vast_agent.py` in this repo finds a GPU on Vast.ai, rents it on your
+say-so, and the machine then clones this repo and sets itself up. It all
+works by hand too.
+
+## The agent
+
+Runs on your own machine, not the rented one.
+
+```bash
+export VAST_API_KEY=...            # from https://cloud.vast.ai/manage-keys/
+python3 vast_agent.py search       # machines worth renting, cheapest first
+python3 vast_agent.py rent 1483920 # asks before spending anything
+python3 vast_agent.py status       # what's running and what it's cost
+python3 vast_agent.py destroy 8765 # stop paying
+```
+
+`SETUP_REPO` is already set to this repo. `RULES` near the top sets what
+counts as worth renting: RTX 5090, under $0.90/hr, 48 GB+ RAM, 500 Mbps+,
+200 GB+ disk, reliability 0.98+. Nothing rents without you typing yes.
 
 ## Install the models
 

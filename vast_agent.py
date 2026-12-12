@@ -33,9 +33,12 @@ import json
 import os
 import sys
 import urllib.error
+import urllib.parse
 import urllib.request
 
-API = "https://console.vast.ai/api/v0"
+API = "https://console.vast.ai/api"
+# Vast versions per path, not per API. Offers, renting and destroying are
+# still v0; listing instances moved to v1 in 2026 and v0 now answers 410.
 KEY = os.environ.get("VAST_API_KEY", "").strip()
 
 # A git repo with install_all.py at the top and a workflows/ folder of .json.
@@ -65,7 +68,7 @@ RULES = {
 IMAGE = "vastai/comfy:cuda-12.8-auto"   # whatever image you normally rent
 
 
-def api(path, method="GET", body=None):
+def api(path, method="GET", body=None, ver="v0", soft=False):
     if not KEY:
         if os.name == "nt":
             sys.exit(
@@ -82,7 +85,7 @@ def api(path, method="GET", body=None):
             "Your key: https://cloud.vast.ai/manage-keys/"
         )
     req = urllib.request.Request(
-        f"{API}{path}",
+        f"{API}/{ver}{path}",
         data=json.dumps(body).encode() if body is not None else None,
         method=method,
         headers={"Authorization": f"Bearer {KEY}",
@@ -94,7 +97,30 @@ def api(path, method="GET", body=None):
             return json.loads(r.read() or "{}")
     except urllib.error.HTTPError as e:
         detail = e.read().decode()[:400]
-        sys.exit(f"Vast API {e.code} on {method} {path}\n{detail}")
+        if soft:
+            return {"_status": e.code, "_detail": detail}
+        sys.exit(f"Vast API {e.code} on {method} /{ver}{path}\n{detail}")
+
+
+def list_instances():
+    """Every instance you have. v1, paged 25 at a time.
+
+    Paging matters even for a short list: a half-read page looks like
+    "no instances", and an instance you cannot see is one you keep paying
+    for. So follow next_token to the end, and say so if we run out of pages.
+    """
+    out, token = [], None
+    for _ in range(40):
+        path = "/instances/"
+        if token:
+            path += "?after_token=" + urllib.parse.quote(token)
+        r = api(path, ver="v1")
+        out.extend(r.get("instances") or [])
+        token = r.get("next_token")
+        if not token:
+            return out
+    print("Warning: stopped after 40 pages; there may be more instances.")
+    return out
 
 
 def onstart_script():
@@ -142,21 +168,48 @@ def cmd_search(args):
         print("Loosen a rule in RULES, or wait — supply moves hourly.")
         return 0
 
-    print(f"{'offer id':>10}  {'$/hr':>6}  {'RAM':>6}  {'disk':>6}  "
-          f"{'down':>7}  {'rel':>5}  where")
+    # Download cost is easy to miss and adds up: the model set is ~150 GB,
+    # so $0.01/GB is $1.50 every time a fresh box pulls them. Show it in
+    # dollars for this install next to the hourly rate.
+    PULL_GB = 150
+
+    def dl_cost(o):
+        return (o.get("inet_down_cost") or 0) * PULL_GB
+
+    print(f"{'offer id':>10}  {'$/hr':>6}  {'GPU':<12} {'VRAM':>5}  "
+          f"{'RAM':>5}  {'disk':>6}  {'down':>6}  {'pull$':>6}  "
+          f"{'stor':>5}  {'rel':>5}  where")
     for o in offers:
         print(f"{o['id']:>10}  {o['dph_total']:>6.3f}  "
-              f"{o.get('cpu_ram', 0)/1024:>5.0f}G  "
+              f"{o.get('gpu_name', '?'):<12} "
+              f"{o.get('gpu_ram', 0)/1024:>4.0f}G  "
+              f"{o.get('cpu_ram', 0)/1024:>4.0f}G  "
               f"{o.get('disk_space', 0):>5.0f}G  "
-              f"{o.get('inet_down', 0):>6.0f}M  "
+              f"{o.get('inet_down', 0):>5.0f}M  "
+              f"{dl_cost(o):>6.2f}  "
+              f"{o.get('storage_cost') or 0:>5.2f}  "
               f"{o.get('reliability2', 0):>5.3f}  "
               f"{o.get('geolocation', '?')}")
+    print(f"\npull$ = what the ~{PULL_GB} GB of models costs to download here.")
+    print("stor  = storage, $/GB/month. Both are on top of the hourly rate.")
 
     hrs = 4
     best = offers[0]
-    print(f"\nCheapest: {best['id']} at ${best['dph_total']:.3f}/hr "
-          f"— about ${best['dph_total']*hrs:.2f} for a {hrs}-hour session.")
-    print(f"Rent it:  python3 vast_agent.py rent {best['id']}")
+    print(f"\nCheapest hourly: {best['id']} at ${best['dph_total']:.3f}/hr "
+          f"— ${best['dph_total']*hrs:.2f} for {hrs}h, "
+          f"plus ${dl_cost(best):.2f} to pull the models.")
+
+    # Cheapest all-in for one session, which is not always the cheapest hourly.
+    cheap_dl = min(offers, key=dl_cost)
+    if cheap_dl["id"] != best["id"]:
+        print(f"Cheapest download: {cheap_dl['id']} at "
+              f"${cheap_dl.get('inet_down_cost') or 0:.4f}/GB "
+              f"= ${dl_cost(cheap_dl):.2f} to pull, "
+              f"${cheap_dl['dph_total']:.3f}/hr.")
+    allin = min(offers, key=lambda o: o["dph_total"] * hrs + dl_cost(o))
+    print(f"Best for a {hrs}h session all in: {allin['id']} at "
+          f"${allin['dph_total']*hrs + dl_cost(allin):.2f}.")
+    print(f"\nRent it:  python3 vast_agent.py rent {allin['id']}")
     return 0
 
 
@@ -199,7 +252,7 @@ def cmd_rent(args):
 
 
 def cmd_status(args):
-    insts = api("/instances/").get("instances", [])
+    insts = list_instances()
     if not insts:
         print("No instances. Nothing is costing you anything.")
         return 0
@@ -218,7 +271,12 @@ def cmd_status(args):
 
 
 def cmd_setup_log(args):
-    i = api(f"/instances/{args.instance_id}/").get("instances", {})
+    i = next((x for x in list_instances()
+              if x.get("id") == args.instance_id), None)
+    if i is None:
+        print(f"No instance {args.instance_id}. Destroyed, or a wrong id?")
+        print("Your instances:  python3 vast_agent.py status")
+        return 1
     print(f"status: {i.get('actual_status')}")
     print("\nThe setup log is on the machine at /workspace/setup.log.")
     if i.get("ssh_host"):
@@ -235,7 +293,11 @@ def cmd_destroy(args):
     if input(f"Destroy instance {args.instance_id}? Type yes: ").strip().lower() != "yes":
         print("Left running.")
         return 0
-    api(f"/instances/{args.instance_id}/", "DELETE")
+    r = api(f"/instances/{args.instance_id}/", "DELETE", soft=True)
+    if r.get("_status") == 410:        # v0 delete retired too, one day
+        r = api(f"/instances/{args.instance_id}/", "DELETE", ver="v1")
+    elif r.get("_status"):
+        sys.exit(f"Destroy failed, still billing: {r['_status']}\n{r['_detail']}")
     print("Destroyed. Billing stopped.")
     return 0
 

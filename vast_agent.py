@@ -16,8 +16,12 @@ the workflows into ComfyUI by itself. No SSH, no waiting around.
 
 BEFORE FIRST USE — two things:
 
- 1. Your API key, from https://cloud.vast.ai/manage-keys/ , as an env var:
-        export VAST_API_KEY=...
+ 1. Your API key, from https://cloud.vast.ai/manage-keys/ , as an env var.
+    Linux or Mac:
+        export VAST_API_KEY=your-key-here
+    Windows PowerShell, permanent (then open a NEW window, setx does not
+    touch the window you run it in):
+        setx VAST_API_KEY "your-key-here"
     Never paste it into a chat or commit it.
 
  2. SETUP_REPO below: a git repo holding install_all.py and a workflows/
@@ -55,7 +59,20 @@ IMAGE = "vastai/comfy:cuda-12.8-auto"   # whatever image you normally rent
 
 def api(path, method="GET", body=None):
     if not KEY:
-        sys.exit("No VAST_API_KEY set.  export VAST_API_KEY=... first.")
+        if os.name == "nt":
+            sys.exit(
+                "No VAST_API_KEY set.\n\n"
+                "In PowerShell, for this window:\n"
+                '    $env:VAST_API_KEY = "your-key-here"\n\n'
+                "To make it permanent (then open a NEW window):\n"
+                '    setx VAST_API_KEY "your-key-here"\n\n'
+                "Your key: https://cloud.vast.ai/manage-keys/"
+            )
+        sys.exit(
+            "No VAST_API_KEY set.\n\n"
+            "    export VAST_API_KEY=your-key-here\n\n"
+            "Your key: https://cloud.vast.ai/manage-keys/"
+        )
     req = urllib.request.Request(
         f"{API}{path}",
         data=json.dumps(body).encode() if body is not None else None,

@@ -1,3 +1,13 @@
 __pycache__/
 *.pyc
 .env
+
+# Never commit keys. ssh-keygen saves into whatever folder you ran it from,
+# so a private key lands here easily — and this repo is public.
+id_*
+*_ssh_key
+*_rsa
+*_ed25519
+*.pem
+*.ppk
+!*.pub

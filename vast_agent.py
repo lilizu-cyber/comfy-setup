@@ -133,7 +133,7 @@ def cmd_search(args):
           f"{'down':>7}  {'rel':>5}  where")
     for o in offers:
         print(f"{o['id']:>10}  {o['dph_total']:>6.3f}  "
-              f"{o.get('cpu_ram', 0)/1024:>5.0fG}  "
+              f"{o.get('cpu_ram', 0)/1024:>5.0f}G  "
               f"{o.get('disk_space', 0):>5.0f}G  "
               f"{o.get('inet_down', 0):>6.0f}M  "
               f"{o.get('reliability2', 0):>5.3f}  "

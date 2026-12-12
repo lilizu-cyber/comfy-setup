@@ -305,6 +305,37 @@ def cmd_setup_log(args):
     return 0
 
 
+def cmd_add_key(args):
+    """Put your public key on the Vast account.
+
+    Vast adds an account key to every instance you already have, so this
+    works on a machine that is already running — no need to re-rent.
+    """
+    path = args.key or os.path.join(
+        os.path.expanduser("~"), ".ssh", "id_ed25519.pub")
+    if not os.path.exists(path):
+        print(f"No public key at {path}")
+        print("\nMake one (press Enter three times):")
+        print("    ssh-keygen -t ed25519")
+        return 1
+    with open(path) as f:
+        pub = f.read().strip()
+    if not pub.startswith(("ssh-", "ecdsa-")):
+        print(f"{path} does not look like a public key.")
+        print("Point at the .pub file, not the private key.")
+        return 1
+    # Only ever the public half: the private key never leaves the machine.
+    r = api("/ssh/", "POST", {"ssh_key": pub})
+    if not r.get("success", True):
+        print(f"Vast refused the key: {r}")
+        return 1
+    print(f"Added {pub.split()[-1] if len(pub.split()) > 2 else 'key'} "
+          "to your Vast account.")
+    print("It is applied to your running instances too, so ssh should work")
+    print("within a minute. Check:  python3 vast_agent.py status")
+    return 0
+
+
 def cmd_destroy(args):
     if input(f"Destroy instance {args.instance_id}? Type yes: ").strip().lower() != "yes":
         print("Left running.")
@@ -346,6 +377,11 @@ def main():
     lg = sub.add_parser("setup-log", help="how the self-setup is going")
     lg.add_argument("instance_id", type=int)
     lg.set_defaults(fn=cmd_setup_log)
+
+    k = sub.add_parser("add-key", help="put your ssh key on the Vast account")
+    k.add_argument("--key", metavar="PATH",
+                   help="path to the .pub file, default ~/.ssh/id_ed25519.pub")
+    k.set_defaults(fn=cmd_add_key)
 
     d = sub.add_parser("destroy", help="stop paying for an instance")
     d.add_argument("instance_id", type=int)

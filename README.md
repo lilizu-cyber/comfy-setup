@@ -73,6 +73,20 @@ consistency LoRA, transparent PNG.
 - **H3 vertical variants**: 768 x 1344.
 - **Qwen**: unchanged.
 
+## SSH, for reading the setup log
+
+The machine sets itself up without SSH, but reading `/workspace/setup.log`
+needs it. Once:
+
+    ssh-keygen -t ed25519          # Enter three times
+    python vast_agent.py add-key
+
+Vast applies an account key to instances you already have, so this works on
+a machine that is already running. Only the public half is ever sent.
+
+No key and don't want one? Open the instance in the Vast console and run
+`tail -40 /workspace/setup.log` in its terminal.
+
 ## The image, and why CUDA matters
 
 `vast_agent.py` rents `vastai/comfy:v0.48.0-cuda-13.2-py312` — Vast's own

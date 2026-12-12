@@ -65,7 +65,18 @@ RULES = {
     "min_reliability": 0.98,
 }
 
-IMAGE = "vastai/comfy:cuda-12.8-auto"   # whatever image you normally rent
+# Vast's own ComfyUI image, CUDA 13.2, pinned. Newest tags are here:
+#   https://hub.docker.com/r/vastai/comfy/tags
+# There is no "latest" or "-auto" tag for this image, so it has to be pinned;
+# bump it when you want a newer ComfyUI. The version IS the ComfyUI version,
+# so keep it at 0.37.0 or above: Qwen Image 2.1 needs that, LTX-2.5 needs 0.32.
+IMAGE = "vastai/comfy:v0.48.0-cuda-13.2-py312"
+
+# A CUDA 13.x image will not start on a host with a 12.x driver — the two
+# families are separate, and forward compatibility only covers datacenter
+# cards. So the machine's own max CUDA has to be at least this, or the
+# instance boots to "exited" and you have paid for nothing.
+MIN_CUDA = 13.2
 
 
 def api(path, method="GET", body=None, ver="v0", soft=False):
@@ -155,6 +166,7 @@ def cmd_search(args):
         "cpu_ram": {"gte": RULES["min_ram_gb"] * 1024},      # API is in MB
         "disk_space": {"gte": RULES["min_disk_gb"]},
         "inet_down": {"gte": RULES["min_down_mbps"]},
+        "cuda_max_good": {"gte": MIN_CUDA},   # must run the CUDA 13.2 image
         "reliability2": {"gte": RULES["min_reliability"]},
         "type": "on-demand",
         "order": [["dph_total", "asc"]],
@@ -164,8 +176,11 @@ def cmd_search(args):
     if not offers:
         print(f"Nothing matching: {'/'.join(gpus)} under "
               f"${max_dph}/hr with {RULES['min_ram_gb']}GB RAM, "
-              f"{RULES['min_disk_gb']}GB disk, {RULES['min_down_mbps']}Mbps.")
+              f"{RULES['min_disk_gb']}GB disk, {RULES['min_down_mbps']}Mbps, "
+              f"CUDA {MIN_CUDA}+.")
         print("Loosen a rule in RULES, or wait — supply moves hourly.")
+        print(f"CUDA {MIN_CUDA} is the strictest rule here: a lot of older "
+              "hosts fail it.")
         return 0
 
     # Download cost is easy to miss and adds up: the model set is ~150 GB,
@@ -178,7 +193,7 @@ def cmd_search(args):
 
     print(f"{'offer id':>10}  {'$/hr':>6}  {'GPU':<12} {'VRAM':>5}  "
           f"{'RAM':>5}  {'disk':>6}  {'down':>6}  {'pull$':>6}  "
-          f"{'stor':>5}  {'rel':>5}  where")
+          f"{'stor':>5}  {'cuda':>5}  {'rel':>5}  where")
     for o in offers:
         print(f"{o['id']:>10}  {o['dph_total']:>6.3f}  "
               f"{o.get('gpu_name', '?'):<12} "
@@ -188,6 +203,7 @@ def cmd_search(args):
               f"{o.get('inet_down', 0):>5.0f}M  "
               f"{dl_cost(o):>6.2f}  "
               f"{o.get('storage_cost') or 0:>5.2f}  "
+              f"{o.get('cuda_max_good') or 0:>5.1f}  "
               f"{o.get('reliability2', 0):>5.3f}  "
               f"{o.get('geolocation', '?')}")
     print(f"\npull$ = what the ~{PULL_GB} GB of models costs to download here.")
@@ -223,7 +239,7 @@ def cmd_rent(args):
         sys.exit(f"onstart is {len(script)} chars, over Vast's 4048 limit.")
 
     print(f"Offer {args.offer_id}")
-    print(f"  image      {IMAGE}")
+    print(f"  image      {args.image}")
     print(f"  disk       {args.disk} GB")
     print(f"  setup repo {SETUP_REPO}")
     print("\nThis charges your Vast.ai account from the moment it starts.")
@@ -233,7 +249,7 @@ def cmd_rent(args):
 
     res = api(f"/asks/{args.offer_id}/", "PUT", {
         "client_id": "me",
-        "image": IMAGE,
+        "image": args.image,
         "disk": args.disk,
         "label": args.label,
         "onstart": script,
@@ -320,6 +336,8 @@ def main():
     r.add_argument("offer_id", type=int)
     r.add_argument("--disk", type=int, default=250, help="GB, default 250")
     r.add_argument("--label", default="comfy")
+    r.add_argument("--image", default=IMAGE,
+                   help=f"docker image, default {IMAGE}")
     r.set_defaults(fn=cmd_rent)
 
     st = sub.add_parser("status", help="your instances and what they cost")

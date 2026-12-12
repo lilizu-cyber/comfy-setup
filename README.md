@@ -73,6 +73,25 @@ consistency LoRA, transparent PNG.
 - **H3 vertical variants**: 768 x 1344.
 - **Qwen**: unchanged.
 
+## The image, and why CUDA matters
+
+`vast_agent.py` rents `vastai/comfy:v0.48.0-cuda-13.2-py312` — Vast's own
+ComfyUI image, CUDA 13.2. There is no `latest` tag for it, so it is pinned;
+newer tags: https://hub.docker.com/r/vastai/comfy/tags
+
+Keep the version at **0.37.0 or above**: Qwen Image 2.1 needs 0.37, LTX-2.5
+needs 0.32.
+
+A CUDA 13.x image will not start on a host whose driver is 12.x — the two
+families are separate. So `search` only lists machines with
+`cuda_max_good >= 13.2`. Older hosts are filtered out, which thins the list
+noticeably; that is the filter doing its job, not a bug. Rent one without it
+and the instance boots to `exited` and you have paid for nothing.
+
+To use a different image once:
+
+    python vast_agent.py rent <offer> --image vastai/comfy:v0.48.0-cuda-12.9-py312
+
 ## Face drift, and what fixes it
 
 LTX-2.5 does not hold a person's identity reliably through a clip. Only a

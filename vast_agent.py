@@ -136,15 +136,21 @@ def list_instances():
 
 def onstart_script():
     """What the machine runs to set itself up. Must stay under 4048 chars."""
+    # No "exec >logfile": if that redirect fails the shell dies silently and
+    # you get a machine that looks rented and did nothing. Vast captures
+    # stdout to /var/log/onstart.log by itself, which is where setup-log looks.
+    tok = os.environ.get("HF_TOKEN", "").strip()
+    export = f"export HF_TOKEN={tok}\n" if tok else ""
     return f"""set -x
-exec >>/workspace/setup.log 2>&1
 echo "=== setup started $(date) ==="
-cd /workspace
+{export}mkdir -p /workspace && cd /workspace
 rm -rf setup
 git clone --depth 1 {SETUP_REPO} setup || {{ echo CLONE_FAILED; exit 1; }}
 python3 setup/install_all.py || {{ echo INSTALL_FAILED; exit 1; }}
-mkdir -p {WORKFLOW_DIR}
-cp -rv setup/workflows/* {WORKFLOW_DIR}/ || echo NO_WORKFLOWS
+C=$(ls -d /opt/workspace-internal/ComfyUI /workspace/ComfyUI /opt/ComfyUI 2>/dev/null | head -1)
+[ -n "$C" ] || {{ echo NO_COMFY_DIR; exit 1; }}
+mkdir -p "$C/user/default/workflows"
+cp -rv setup/workflows/* "$C/user/default/workflows/" || echo NO_WORKFLOWS
 echo "=== setup finished $(date) ==="
 touch /workspace/SETUP_DONE
 """
@@ -209,7 +215,16 @@ def cmd_search(args):
     print(f"\npull$ = what the ~{PULL_GB} GB of models costs to download here.")
     print("stor  = storage, $/GB/month. Both are on top of the hourly rate.")
 
-    hrs = 4
+    hrs = args.hours
+    # Storage is billed per GB per month on the disk you rent, running or not.
+    # Leaving it out of the comparison was wrong: over 8 hours it was a full
+    # euro on one machine and 25 cents on another.
+    def stor_cost(o):
+        return (o.get("storage_cost") or 0) * args.disk / 730.0 * hrs
+
+    def all_in(o):
+        return o["dph_total"] * hrs + dl_cost(o) + stor_cost(o)
+
     best = offers[0]
     print(f"\nCheapest hourly: {best['id']} at ${best['dph_total']:.3f}/hr "
           f"— ${best['dph_total']*hrs:.2f} for {hrs}h, "
@@ -222,10 +237,17 @@ def cmd_search(args):
               f"${cheap_dl.get('inet_down_cost') or 0:.4f}/GB "
               f"= ${dl_cost(cheap_dl):.2f} to pull, "
               f"${cheap_dl['dph_total']:.3f}/hr.")
-    allin = min(offers, key=lambda o: o["dph_total"] * hrs + dl_cost(o))
-    print(f"Best for a {hrs}h session all in: {allin['id']} at "
-          f"${allin['dph_total']*hrs + dl_cost(allin):.2f}.")
-    print(f"\nRent it:  python3 vast_agent.py rent {allin['id']}")
+    allin = min(offers, key=all_in)
+    print(f"\nBest for a {hrs:g}h session all in: {allin['id']} at "
+          f"${all_in(allin):.2f} "
+          f"(${allin['dph_total']*hrs:.2f} gpu + ${dl_cost(allin):.2f} pull "
+          f"+ ${stor_cost(allin):.2f} storage on {args.disk} GB).")
+    print(f"Rent it:  python3 vast_agent.py rent {allin['id']}")
+    print(f"\nRunning longer or shorter changes the winner: "
+          f"search --hours 8")
+    if not args.gpu:
+        print("Only 48 GB cards are listed. For Qwen stills or plain LTX, "
+              'a 24 GB 4090 is cheaper:  search --gpu "RTX 4090"')
     return 0
 
 
@@ -242,6 +264,15 @@ def cmd_rent(args):
     print(f"  image      {args.image}")
     print(f"  disk       {args.disk} GB")
     print(f"  setup repo {SETUP_REPO}")
+    if not os.environ.get("HF_TOKEN", "").strip():
+        print("\n  !! No HF_TOKEN set. The LTX-2.5 and DFR files are gated by")
+        print("     Lightricks, so they WILL fail and the box will sit idle.")
+        print("     Token: https://huggingface.co/settings/tokens (Read is enough),")
+        print("     then accept the licence at huggingface.co/Lightricks/LTX-2.5")
+        print('     PowerShell:  $env:HF_TOKEN = "hf_..."')
+        if input("\n     Rent anyway? Type yes: ").strip().lower() != "yes":
+            print("Nothing rented.")
+            return 0
     print("\nThis charges your Vast.ai account from the moment it starts.")
     if input("Type yes to rent: ").strip().lower() != "yes":
         print("Nothing rented.")
@@ -294,11 +325,11 @@ def cmd_setup_log(args):
         print("Your instances:  python3 vast_agent.py status")
         return 1
     print(f"status: {i.get('actual_status')}")
-    print("\nThe setup log is on the machine at /workspace/setup.log.")
+    print("\nThe setup log is on the machine at /var/log/onstart.log.")
     if i.get("ssh_host"):
         print("Read it with:")
         print(f"  ssh -p {i.get('ssh_port')} root@{i.get('ssh_host')} "
-              f"'tail -40 /workspace/setup.log'")
+              f"'tail -40 /var/log/onstart.log'")
         print("Setup is finished when /workspace/SETUP_DONE exists.")
     else:
         print("No SSH details yet — the instance is still coming up.")
@@ -361,6 +392,14 @@ def main():
                         "for Qwen stills, where 24 GB is plenty and cheaper.")
     s.add_argument("--max-price", type=float, metavar="DPH",
                    help="override the $/hr ceiling for this search")
+    s.add_argument("--hours", type=float, default=4, metavar="N",
+                   help="how long you plan to run it, for the all-in "
+                        "comparison. Default 4. This changes which machine "
+                        "wins: a cheap hourly rate beats a cheap download "
+                        "only on a long session.")
+    s.add_argument("--disk", type=int, default=250, metavar="GB",
+                   help="disk you will rent, for the storage cost. "
+                        "Default 250, same as rent.")
     s.set_defaults(fn=cmd_search)
 
     r = sub.add_parser("rent", help="rent an offer and let it set itself up")

@@ -73,6 +73,25 @@ consistency LoRA, transparent PNG.
 - **H3 vertical variants**: 768 x 1344.
 - **Qwen**: unchanged.
 
+## The HF token is required
+
+The LTX-2.5 and DFR files are gated by Lightricks. Without a token the
+installer gets 401/403 on them, and in `onstart` there is no terminal to
+prompt on, so it fails and the machine sits idle costing money. H3 and
+Qwen come from open repos and download fine, which is why a failure looks
+partial.
+
+Get one at https://huggingface.co/settings/tokens (Read is enough), then,
+logged in, accept the licence at https://huggingface.co/Lightricks/LTX-2.5
+— a token without the licence accepted still fails.
+
+Set it before renting, and `rent` passes it to the machine:
+
+    $env:HF_TOKEN = "hf_..."        # PowerShell
+    export HF_TOKEN=hf_...          # bash
+
+`rent` warns and asks for confirmation if it is missing.
+
 ## SSH, for reading the setup log
 
 The machine sets itself up without SSH, but reading `/workspace/setup.log`

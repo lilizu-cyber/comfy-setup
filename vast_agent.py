@@ -48,22 +48,30 @@ SETUP_REPO = "https://github.com/lilizu-cyber/comfy-setup.git"
 WORKFLOW_DIR = "/workspace/ComfyUI/user/default/workflows"
 
 # What counts as a machine worth renting.
-# The cards to accept, best first. 48 GB comes first on purpose: LTX-2.5 DFR
-# and H3 reference-to-video both offload on 24 GB and crawl (H3 took 352s a
-# clip). A6000 and L40S hold them in VRAM for a few cents more an hour.
-# Use --gpu to override, e.g. --gpu "RTX 4090" for Qwen stills.
-GPUS = ["RTX A6000", "L40S", "RTX 6000 Ada", "RTX 5090", "RTX 4090"]
+# The cards to accept. 4090 first: the 24 GB 4090 with plenty of system RAM
+# is the best value machine in practice — the Malaysia box (machine 153585,
+# 105 GB RAM, $0.43/hr) ran everything well, offloading to fast RAM rather
+# than choking. Speed and price first, download cost second.
+# For a DFR or H3 session where you want nothing to offload at all, use
+# --dfr, which requires a real 48 GB card.
+GPUS = ["RTX 4090", "RTX A6000", "L40S", "RTX 5090", "RTX 6000 Ada"]
+
+# The machine you rented and liked. Always looked up and listed first.
+FAVOURITE_MACHINE = 153585
 
 RULES = {
     "gpu_name":     GPUS,
     "max_dph":      0.90,    # dollars per hour, all in
-    "min_vram_gb":  40,      # DFR and H3 want 48; 40 lets a 48 GB card
-                             # through whatever the host reports
-    "min_ram_gb":   48,      # system RAM, not VRAM
-    "min_disk_gb":  200,     # the models alone are ~150 GB now
-    "min_down_mbps": 500,    # 150 GB over a slow link is an hour of paying
+    "min_vram_gb":  23,      # 24 GB is fine with enough system RAM
+    "min_ram_gb":   90,      # system RAM. This is the one that matters on a
+                             # 24 GB card: it is what it offloads into.
+    "min_disk_gb":  200,     # the models alone are ~150 GB
+    "min_down_mbps": 500,
     "min_reliability": 0.98,
 }
+
+# What --dfr tightens to: a factory 48 GB card, nothing offloading.
+DFR_VRAM_GB = 40
 
 # Vast's own ComfyUI image, CUDA 13.2, pinned. Newest tags are here:
 #   https://hub.docker.com/r/vastai/comfy/tags
@@ -160,7 +168,11 @@ def cmd_search(args):
     gpus = args.gpu or RULES["gpu_name"]
     max_dph = args.max_price or RULES["max_dph"]
     # A named card is the user's call: don't also hold it to the 48 GB floor.
-    vram = 0 if args.gpu else RULES["min_vram_gb"]
+    vram = RULES["min_vram_gb"]
+    if args.dfr:
+        vram = DFR_VRAM_GB
+    elif args.gpu:
+        vram = 0          # a named card is your call
     q = {
         "rentable": {"eq": True},
         "rented": {"eq": False},
@@ -179,6 +191,19 @@ def cmd_search(args):
         "limit": args.limit,
     }
     offers = api("/bundles/", "POST", q).get("offers", [])
+
+    # Your favourite machine, whatever the filters say. It is a 24 GB 4090
+    # with ~105 GB RAM and cheap bandwidth, and it is listed first when free.
+    fav = api("/bundles/", "POST", {
+        "machine_id": {"eq": FAVOURITE_MACHINE},
+        "rentable": {"eq": True}, "rented": {"eq": False},
+        "num_gpus": {"eq": 1}, "type": "on-demand",
+        "order": [["dph_total", "asc"]], "limit": 5,
+    }).get("offers", [])
+    fav_ids = {o["id"] for o in fav}
+    if fav:
+        offers = fav + [o for o in offers if o["id"] not in fav_ids]
+
     if not offers:
         print(f"Nothing matching: {'/'.join(gpus)} under "
               f"${max_dph}/hr with {RULES['min_ram_gb']}GB RAM, "
@@ -211,7 +236,8 @@ def cmd_search(args):
               f"{o.get('storage_cost') or 0:>5.2f}  "
               f"{o.get('cuda_max_good') or 0:>5.1f}  "
               f"{o.get('reliability2', 0):>5.3f}  "
-              f"{o.get('geolocation', '?')}")
+              f"{o.get('geolocation', '?')}"
+              f"{'  <- your favourite' if o['id'] in fav_ids else ''}")
     print(f"\npull$ = what the ~{PULL_GB} GB of models costs to download here.")
     print("stor  = storage, $/GB/month. Both are on top of the hourly rate.")
 
@@ -245,9 +271,10 @@ def cmd_search(args):
     print(f"Rent it:  python3 vast_agent.py rent {allin['id']}")
     print(f"\nRunning longer or shorter changes the winner: "
           f"search --hours 8")
-    if not args.gpu:
-        print("Only 48 GB cards are listed. For Qwen stills or plain LTX, "
-              'a 24 GB 4090 is cheaper:  search --gpu "RTX 4090"')
+    if not args.dfr:
+        print("24 GB cards are included, since system RAM matters more than "
+              "VRAM when it offloads.")
+        print("For a session where nothing should offload at all: search --dfr")
     return 0
 
 
@@ -397,6 +424,9 @@ def main():
                         "comparison. Default 4. This changes which machine "
                         "wins: a cheap hourly rate beats a cheap download "
                         "only on a long session.")
+    s.add_argument("--dfr", action="store_true",
+                   help="only 48 GB cards, for DFR or H3 sessions where you "
+                        "want nothing to offload")
     s.add_argument("--disk", type=int, default=250, metavar="GB",
                    help="disk you will rent, for the storage cost. "
                         "Default 250, same as rent.")

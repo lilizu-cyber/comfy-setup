@@ -125,6 +125,29 @@ To use a different image once:
 
     python vast_agent.py rent <offer> --image vastai/comfy:v0.48.0-cuda-12.9-py312
 
+## Which machine to rent
+
+Priorities, in order: **fast and cheap, with 90 GB+ of system RAM**. VRAM
+matters less than system RAM, because a 24 GB card with plenty of RAM
+offloads into fast memory instead of choking — the Malaysia machine
+(153585, 1x 4090 24 GB, 105 GB RAM, $0.43/hr) ran everything well and is
+still the benchmark. It is looked up every search and listed first when
+it's free.
+
+Download cost is usually small, so it's a tiebreak, not a deciding factor.
+Storage is counted too, since it is billed on the whole disk whether the
+GPU is busy or not.
+
+    python vast_agent.py search --hours 8      # match your real session
+    python vast_agent.py search --dfr          # 48 GB only, nothing offloads
+
+`--hours` changes which machine wins: a cheap hourly rate only beats cheap
+bandwidth on a long session.
+
+Use `--dfr` when you want nothing to offload at all — DFR is three passes,
+so offloading costs three times. Otherwise the default list, which includes
+24 GB cards, is the better value.
+
 ## Face drift, and what fixes it
 
 LTX-2.5 does not hold a person's identity reliably through a clip. Only a

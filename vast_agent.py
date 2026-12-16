@@ -41,6 +41,51 @@ API = "https://console.vast.ai/api"
 # still v0; listing instances moved to v1 in 2026 and v0 now answers 410.
 KEY = os.environ.get("VAST_API_KEY", "").strip()
 
+# The ssh key to put in every printed command. Set VAST_SSH_KEY to override;
+# otherwise the first of these that exists wins. Without this the commands
+# come out missing -i and ssh refuses, which is a silly thing to debug twice.
+SSH_KEY_NAMES = ["vast_ai_ssh_key", "id_ed25519", "id_rsa"]
+
+def ssh_key_path():
+    env = os.environ.get("VAST_SSH_KEY", "").strip()
+    if env:
+        return env
+    d = os.path.join(os.path.expanduser("~"), ".ssh")
+    for n in SSH_KEY_NAMES:
+        if os.path.exists(os.path.join(d, n)):
+            return os.path.join(d, n)
+    return os.path.join(d, SSH_KEY_NAMES[0])      # best guess, for the hint
+
+
+# ComfyUI's port inside the container. The Vast image serves its portal here.
+COMFY_PORT = 8080
+
+
+def access_lines(i, indent=""):
+    """Every way into this machine, ready to paste. i is an instance dict."""
+    host, port = i.get("ssh_host"), i.get("ssh_port")
+    if not host:
+        return [indent + "No ssh details yet — still coming up."]
+    k = ssh_key_path()
+    out = [
+        indent + f"ComfyUI:  ssh -i {k} -p {port} root@{host} "
+                 f"-L {COMFY_PORT}:localhost:{COMFY_PORT}",
+        indent + f"          then open  http://localhost:{COMFY_PORT}"
+                 "   (keep that window open)",
+        indent + f"Log:      ssh -i {k} -p {port} root@{host} "
+                 '"tail -40 /var/log/onstart.log"',
+    ]
+    # Vast also maps container ports to the host when the image asks for it.
+    ip = i.get("public_ipaddr")
+    ports = i.get("ports") or {}
+    mapped = ports.get(f"{COMFY_PORT}/tcp") or ports.get(str(COMFY_PORT))
+    if ip and mapped:
+        hp = mapped[0].get("HostPort") if isinstance(mapped, list) else None
+        if hp:
+            out.append(indent + f"Direct:   http://{ip.strip()}:{hp}"
+                                "   (no tunnel needed, if the host allows it)")
+    return out
+
 # A git repo with install_all.py at the top and a workflows/ folder of .json.
 SETUP_REPO = "https://github.com/lilizu-cyber/comfy-setup.git"
 
@@ -319,7 +364,8 @@ def cmd_rent(args):
     iid = res.get("new_contract")
     print(f"\nRented. Instance {iid}.")
     print("It is now installing models and copying workflows by itself.")
-    print(f"\n  python3 vast_agent.py status")
+    print(f"\n  python3 vast_agent.py open {iid}          <- url + tunnel")
+    print(f"  python3 vast_agent.py status")
     print(f"  python3 vast_agent.py setup-log {iid}")
     print(f"  python3 vast_agent.py destroy {iid}        <- when you're done")
     return 0
@@ -339,8 +385,10 @@ def cmd_status(args):
             flag = "  <- will never start, destroy it"
         print(f"{i['id']}  {st:<10} ${dph:.3f}/hr  up {hrs:.1f}h  "
               f"≈ ${dph*hrs:.2f} so far{flag}")
-        if i.get("ssh_host"):
-            print(f"       ssh -p {i.get('ssh_port')} root@{i.get('ssh_host')}")
+        if st == "running":
+            for ln in access_lines(i, "    "):
+                print(ln)
+            print()
     return 0
 
 
@@ -391,6 +439,28 @@ def cmd_add_key(args):
           "to your Vast account.")
     print("It is applied to your running instances too, so ssh should work")
     print("within a minute. Check:  python3 vast_agent.py status")
+    return 0
+
+
+def cmd_open(args):
+    """Print the URL and the tunnel command for an instance."""
+    insts = list_instances()
+    if args.instance_id:
+        insts = [x for x in insts if x.get("id") == args.instance_id]
+    else:
+        insts = [x for x in insts if x.get("actual_status") == "running"]
+    if not insts:
+        print("Nothing running. python3 vast_agent.py status")
+        return 1
+    for i in insts:
+        print(f"Instance {i['id']}  ({i.get('actual_status')})")
+        for ln in access_lines(i, "  "):
+            print(ln)
+        print()
+    if not os.path.exists(ssh_key_path()):
+        print(f"Note: no key at {ssh_key_path()}")
+        print("      ssh-keygen -t ed25519   then   vast_agent.py add-key")
+        print("      Or set VAST_SSH_KEY to where yours is.")
     return 0
 
 
@@ -451,6 +521,11 @@ def main():
     k.add_argument("--key", metavar="PATH",
                    help="path to the .pub file, default ~/.ssh/id_ed25519.pub")
     k.set_defaults(fn=cmd_add_key)
+
+    o = sub.add_parser("open", help="the ComfyUI url and tunnel command")
+    o.add_argument("instance_id", type=int, nargs="?",
+                   help="default: whatever is running")
+    o.set_defaults(fn=cmd_open)
 
     d = sub.add_parser("destroy", help="stop paying for an instance")
     d.add_argument("instance_id", type=int)

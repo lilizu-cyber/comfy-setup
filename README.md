@@ -92,6 +92,22 @@ Set it before renting, and `rent` passes it to the machine:
 
 `rent` warns and asks for confirmation if it is missing.
 
+## Opening ComfyUI
+
+    python vast_agent.py open
+
+Prints, for whatever is running, the tunnel command with your key already
+in it, the URL to open, and the log command. `rent` and `status` print the
+same lines, so you never have to reassemble them.
+
+ComfyUI is reached through an ssh tunnel: run the printed `ssh ... -L 8080`
+command, leave that window open, and browse to **http://localhost:8080**.
+Close the window and the page dies. If the instance also maps the port to
+its public IP, `open` shows that as a `Direct:` line, which needs no tunnel.
+
+The key in those commands comes from `VAST_SSH_KEY`, else the first of
+`~/.ssh/vast_ai_ssh_key`, `id_ed25519`, `id_rsa` that exists.
+
 ## SSH, for reading the setup log
 
 The machine sets itself up without SSH, but reading `/workspace/setup.log`

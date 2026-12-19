@@ -47,6 +47,21 @@ ENABLE = {
                         # leave this off unless you see a quality difference.
 }
 
+# COMFY_GROUPS overrides the dict above, so a rented machine can be told to
+# fetch a subset without editing this file. Comma-separated group names, or
+# "all" for everything switched on here.
+#   COMFY_GROUPS=qwen21 python3 install_all.py     # ~40 GB, minutes not an hour
+_groups = os.environ.get("COMFY_GROUPS", "").strip()
+if _groups and _groups.lower() != "all":
+    picked = {g.strip() for g in _groups.split(",") if g.strip()}
+    unknown = picked - set(ENABLE)
+    if unknown:
+        print(f"COMFY_GROUPS: no such group: {', '.join(sorted(unknown))}")
+        print(f"Known groups: {', '.join(ENABLE)}")
+        raise SystemExit(2)
+    ENABLE = {k: (k in picked) for k in ENABLE}
+    print(f"COMFY_GROUPS set: installing only {', '.join(sorted(picked))}")
+
 HF = "https://huggingface.co/{repo}/resolve/main/{path}"
 
 # (models subfolder, repo id, path inside the repo)

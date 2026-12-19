@@ -73,6 +73,26 @@ consistency LoRA, transparent PNG.
 - **H3 vertical variants**: 768 x 1344.
 - **Qwen**: unchanged.
 
+## Installing only some models
+
+The full set is ~150 GB and takes 25-40 minutes. To get working sooner,
+rent with a subset:
+
+    python vast_agent.py rent <offer> --models qwen     # ~40 GB, 5 GB short of nothing
+    python vast_agent.py rent <offer> --models qwen,h3
+    python vast_agent.py rent <offer> --models dfr      # ltx + the DFR extras
+
+Names: `qwen`, `ltx`, `h3`, `dfr`, or the exact group names from
+`install_all.py` (`qwen21`, `qwen2511`, `ltx_dfr`, `ltx_dfr_bf16`).
+Omit `--models` for everything.
+
+Workflows for models you skipped still copy over; they just show red nodes
+until the models are there. To add a group later, on the machine:
+
+    COMFY_GROUPS=ltx,ltx_dfr python3 /workspace/setup/install_all.py
+
+It resumes, so nothing already downloaded is fetched twice.
+
 ## The HF token is required
 
 The LTX-2.5 and DFR files are gated by Lightricks. Without a token the

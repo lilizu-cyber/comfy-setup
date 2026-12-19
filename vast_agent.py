@@ -187,21 +187,34 @@ def list_instances():
     return out
 
 
-def onstart_script():
+
+# Friendly names for install groups, so "--models qwen" works.
+GROUP_ALIAS = {
+    "qwen": "qwen21",
+    "ltx": "ltx",
+    "h3": "h3",
+    "dfr": "ltx,ltx_dfr",
+    "all": "all",
+}
+
+def onstart_script(groups=""):
     """What the machine runs to set itself up. Must stay under 4048 chars."""
     # No "exec >logfile": if that redirect fails the shell dies silently and
     # you get a machine that looks rented and did nothing. Vast captures
     # stdout to /var/log/onstart.log by itself, which is where setup-log looks.
     tok = os.environ.get("HF_TOKEN", "").strip()
     export = f"export HF_TOKEN={tok}\n" if tok else ""
+    if groups:
+        export += f"export COMFY_GROUPS={groups}\n"
     return f"""set -x
 echo "=== setup started $(date) ==="
 {export}mkdir -p /workspace && cd /workspace
 rm -rf setup
 git clone --depth 1 {SETUP_REPO} setup || {{ echo CLONE_FAILED; exit 1; }}
-python3 setup/install_all.py || {{ echo INSTALL_FAILED; exit 1; }}
+python3 setup/install_all.py || echo INSTALL_INCOMPLETE
 C=$(ls -d /opt/workspace-internal/ComfyUI /workspace/ComfyUI /opt/ComfyUI 2>/dev/null | head -1)
 [ -n "$C" ] || {{ echo NO_COMFY_DIR; exit 1; }}
+echo "comfy at $C"
 mkdir -p "$C/user/default/workflows"
 cp -rv setup/workflows/* "$C/user/default/workflows/" || echo NO_WORKFLOWS
 echo "=== setup finished $(date) ==="
@@ -328,7 +341,9 @@ def cmd_rent(args):
         sys.exit("SETUP_REPO is empty — set it at the top of this file first,\n"
                  "or the machine will boot with nothing on it.")
 
-    script = onstart_script()
+    groups = ",".join(GROUP_ALIAS.get(g.strip(), g.strip())
+                      for g in (args.models or "").split(",") if g.strip())
+    script = onstart_script(groups)
     if len(script) > 4048:
         sys.exit(f"onstart is {len(script)} chars, over Vast's 4048 limit.")
 
@@ -336,7 +351,10 @@ def cmd_rent(args):
     print(f"  image      {args.image}")
     print(f"  disk       {args.disk} GB")
     print(f"  setup repo {SETUP_REPO}")
-    if not os.environ.get("HF_TOKEN", "").strip():
+    print(f"  models     {groups or 'everything in install_all.py'}")
+    needs_token = (not groups) or any(
+        g.startswith("ltx") for g in groups.split(","))
+    if needs_token and not os.environ.get("HF_TOKEN", "").strip():
         print("\n  !! No HF_TOKEN set. The LTX-2.5 and DFR files are gated by")
         print("     Lightricks, so they WILL fail and the box will sit idle.")
         print("     Token: https://huggingface.co/settings/tokens (Read is enough),")
@@ -365,6 +383,9 @@ def cmd_rent(args):
     print(f"\nRented. Instance {iid}.")
     print("It is now installing models and copying workflows by itself.")
     print(f"\n  python3 vast_agent.py open {iid}          <- url + tunnel")
+    if groups and groups != "all":
+        print("\nTo add the rest later, on the machine:")
+        print("  COMFY_GROUPS=ltx,ltx_dfr python3 /workspace/setup/install_all.py")
     print(f"  python3 vast_agent.py status")
     print(f"  python3 vast_agent.py setup-log {iid}")
     print(f"  python3 vast_agent.py destroy {iid}        <- when you're done")
@@ -506,6 +527,11 @@ def main():
     r.add_argument("offer_id", type=int)
     r.add_argument("--disk", type=int, default=250, help="GB, default 250")
     r.add_argument("--label", default="comfy")
+    r.add_argument("--models", metavar="LIST",
+                   help="install only these groups, comma separated: qwen, "
+                        "ltx, h3, dfr, or the exact group names. Default: "
+                        "everything switched on in install_all.py (~150 GB). "
+                        'e.g. --models qwen  pulls ~40 GB and is quick.')
     r.add_argument("--image", default=IMAGE,
                    help=f"docker image, default {IMAGE}")
     r.set_defaults(fn=cmd_rent)

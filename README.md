@@ -111,10 +111,12 @@ the portal is what made image uploads time out.
 
 ## Rent from Vast's own ComfyUI template
 
-    python vast_agent.py templates
-    python vast_agent.py rent <offer> --template <hash> --models qwen
+    python vast_agent.py rent <offer> --models qwen
 
-This is the documented path and the one to use. Vast's recommended ComfyUI
+`rent` looks up Vast's own ComfyUI template and uses it, so this needs no
+extra flag. `templates` prints the hash if you want to see or pin it.
+
+This is the documented path and the only one that reliably works. Vast's recommended ComfyUI
 template already carries the image, the published ports, the Instance Portal
 config and `COMFYUI_ARGS` (ComfyUI runs on port 18188 behind the portal, not
 8080). Reproducing all of that by hand in the API is guesswork, and getting

@@ -328,11 +328,7 @@ def cmd_rent(args):
     print(f"  disk       {args.disk} GB")
     print(f"  setup repo {SETUP_REPO}")
     print(f"  models     {groups or 'everything in install_all.py'}")
-    if not args.template:
-        print("\n  !! No --template. The portal, ports and ComfyUI args then")
-        print("     come from this script's guesses rather than from Vast's")
-        print("     own ComfyUI template, which is what makes the Open button")
-        print("     work. Find it:  python3 vast_agent.py templates")
+
     needs_token = (not groups) or any(
         g.startswith("ltx") for g in groups.split(","))
     if needs_token and not os.environ.get("HF_TOKEN", "").strip():
@@ -380,14 +376,30 @@ def cmd_rent(args):
     # entrypoint, so Supervisor never started and neither did ComfyUI or the
     # portal. There is no runtype that both keeps the entrypoint and gives
     # ssh, and the portal's own terminal replaces ssh.
+    # Use Vast's own ComfyUI template unless told otherwise: it carries the
+    # ports, portal config and ComfyUI args that make the Open button work.
+    template = args.template
+    if not template and not args.no_template:
+        template = find_comfy_template()
+
     body = {"client_id": "me", "disk": args.disk,
             "label": args.label, "env": env}
-    if args.template:
+    if not template and not args.no_template:
+        print("\n  !! Could not find Vast's ComfyUI template, so the portal")
+        print("     config would come from this script's own guesses, and the")
+        print("     Open button may not work.")
+        print("     Get the hash from https://cloud.vast.ai/templates/ (it is")
+        print("     in the template's URL) and pass --template <hash>,")
+        print("     or --no-template to go ahead anyway.")
+        print("Nothing rented.")
+        return 1
+
+    if template:
         # The template supplies image, ports, portal config and COMFYUI_ARGS.
         # Don't send image or runtype alongside it: template values merge with
         # request parameters by rules Vast doesn't document, and overriding
         # the image is how you end up with the portal half-configured.
-        body["template_hash_id"] = args.template
+        body["template_hash_id"] = template
     else:
         body["image"] = args.image
     res = api(f"/asks/{args.offer_id}/", "PUT", body)
@@ -445,6 +457,37 @@ def cmd_setup_log(args):
     print("ComfyUI is up long before that: the portal starts first, and")
     print("models appear in the dropdowns as they land.")
     return 0
+
+
+def find_comfy_template(verbose=True):
+    """Vast's own ComfyUI template hash, looked up fresh.
+
+    Returns None if it can't be found, and says why. Its config — ports,
+    Instance Portal, COMFYUI_ARGS — is the thing that makes the Open button
+    work, and reproducing it by hand is guesswork.
+    """
+    r = api("/template/", "GET", soft=True)
+    if r.get("_status"):
+        if verbose:
+            print(f"  (template lookup returned {r['_status']})")
+        return None
+    temps = r.get("templates") or r.get("results") or []
+    # Vast's own image, not someone else's template built on it.
+    own = [t for t in temps
+           if str(t.get("image", "")).startswith("vastai/comfy")]
+    if not own:
+        own = [t for t in temps if "comfy" in str(t.get("name", "")).lower()]
+    if not own:
+        if verbose:
+            print(f"  (no ComfyUI template among {len(temps)} results)")
+        return None
+    # Prefer a recommended one if the field is there, else the first.
+    own.sort(key=lambda t: (not t.get("recommended", False),
+                            str(t.get("name", ""))))
+    t = own[0]
+    if verbose:
+        print(f"  template   {t.get('name')}  ({t.get('hash_id')})")
+    return t.get("hash_id")
 
 
 def cmd_templates(args):
@@ -578,6 +621,11 @@ def main():
                         "ltx, h3, dfr, or the exact group names. Default: "
                         "everything switched on in install_all.py (~150 GB). "
                         'e.g. --models qwen  pulls ~40 GB and is quick.')
+    r.add_argument("--no-template", action="store_true",
+                   help="do not use a Vast template; build the config here "
+                        "instead. Rarely what you want: the portal, and so "
+                        "the Open button, then depends on this script "
+                        "getting the ports right.")
     r.add_argument("--template", metavar="HASH",
                    help="rent from a Vast template, which supplies the image, "
                         "ports, portal and ComfyUI args. Strongly preferred: "

@@ -10,7 +10,9 @@ Vast.ai agent — find a GPU, rent it, and have it set itself up
 Renting costs real money, so `rent` always shows the price and waits for you
 to type yes. Nothing here rents on its own.
 
-The trick is Vast's `onstart` field: a shell script that runs when the
+The trick is Vast's PROVISIONING_SCRIPT: a script the image fetches and
+runs after its own services are up, so ComfyUI serves while models download.
+The machine sets itself up, which means no
 machine boots. The instance clones SETUP_REPO, runs the installer and copies
 the workflows into ComfyUI by itself. No SSH, no waiting around.
 
@@ -25,7 +27,7 @@ BEFORE FIRST USE — two things:
     Never paste it into a chat or commit it.
 
  2. SETUP_REPO below: a git repo holding install_all.py and a workflows/
-    folder of .json files. Public, or the clone in onstart needs a token.
+    folder of .json files. Must be public: the instance clones it.
 """
 
 import argparse
@@ -62,30 +64,33 @@ def ssh_key_path():
 def access_lines(i, indent=""):
     """How to reach this machine.
 
-    ComfyUI is served by the image's own portal, which handles uploads and
-    authentication. Do not start ComfyUI by hand and do not tunnel to it:
-    going round the portal is what made image uploads time out.
+    Everything goes through the Instance Portal: it serves ComfyUI, holds the
+    access token, shows the provisioning logs and has a terminal. Do not start
+    ComfyUI by hand and do not tunnel past the portal — that is what made
+    image uploads time out.
     """
-    out = [indent + "ComfyUI:  https://cloud.vast.ai/instances/"
-                    f"  ->  instance {i['id']}  ->  Open"]
-    # On an instance rented before ports were published, the console offers an
-    # ssh command instead of a link. Say so rather than letting it look broken.
+    out = [indent + "Open it:  https://cloud.vast.ai/instances/"
+                    f"  ->  instance {i['id']}  ->  Open",
+           indent + "          the portal page lists ComfyUI, its logs and a "
+                    "terminal"]
+    # An instance rented before the ports were published has no portal at all,
+    # so the console falls back to an ssh command. Say so rather than letting
+    # the Open button look broken.
     ports = i.get("ports") or {}
-    if ports and not any(str(k).startswith(("1111", "8080")) for k in ports):
-        out.append(indent + "          (this instance has no published port, "
-                            "so the console gives an ssh command instead —")
-        out.append(indent + "           rent again on the current code to get "
-                            "a real link)")
-    host, port = i.get("ssh_host"), i.get("ssh_port")
-    if host:
-        out.append(indent + f'Log:      ssh -i {ssh_key_path()} -p {port} '
-                            f'root@{host} "tail -40 /var/log/onstart.log"')
-    else:
-        out.append(indent + "Log:      no ssh details yet, still coming up.")
+    if ports and not any(str(k).startswith("1111") for k in ports):
+        out.append(indent + "")
+        out.append(indent + "NOTE: this instance has no portal (rented on the "
+                            "old code). Destroy it and")
+        out.append(indent + "      rent again — the Open button cannot work "
+                            "on it.")
     return out
 
 # A git repo with install_all.py at the top and a workflows/ folder of .json.
 SETUP_REPO = "https://github.com/lilizu-cyber/comfy-setup.git"
+# The same repo's provision.sh, as plain text. Vast fetches this at boot and
+# runs it after Supervisor, so ComfyUI is already up while models download.
+PROVISION_URL = ("https://raw.githubusercontent.com/lilizu-cyber/"
+                 "comfy-setup/main/provision.sh")
 
 # Where ComfyUI looks for saved workflows, so they appear in the Workflows panel.
 WORKFLOW_DIR = "/workspace/ComfyUI/user/default/workflows"
@@ -194,31 +199,6 @@ GROUP_ALIAS = {
     "dfr": "ltx,ltx_dfr",
     "all": "all",
 }
-
-def onstart_script(groups=""):
-    """What the machine runs to set itself up. Must stay under 4048 chars."""
-    # No "exec >logfile": if that redirect fails the shell dies silently and
-    # you get a machine that looks rented and did nothing. Vast captures
-    # stdout to /var/log/onstart.log by itself, which is where setup-log looks.
-    tok = os.environ.get("HF_TOKEN", "").strip()
-    export = f"export HF_TOKEN={tok}\n" if tok else ""
-    if groups:
-        export += f"export COMFY_GROUPS={groups}\n"
-    return f"""set -x
-echo "=== setup started $(date) ==="
-{export}mkdir -p /workspace && cd /workspace
-rm -rf setup
-git clone --depth 1 {SETUP_REPO} setup || {{ echo CLONE_FAILED; exit 1; }}
-python3 setup/install_all.py || echo INSTALL_INCOMPLETE
-C=$(ls -d /opt/workspace-internal/ComfyUI /workspace/ComfyUI /opt/ComfyUI 2>/dev/null | head -1)
-[ -n "$C" ] || {{ echo NO_COMFY_DIR; exit 1; }}
-echo "comfy at $C"
-mkdir -p "$C/user/default/workflows"
-cp -rv setup/workflows/* "$C/user/default/workflows/" || echo NO_WORKFLOWS
-echo "=== setup finished $(date) ==="
-touch /workspace/SETUP_DONE
-"""
-
 
 def cmd_search(args):
     gpus = args.gpu or RULES["gpu_name"]
@@ -341,9 +321,7 @@ def cmd_rent(args):
 
     groups = ",".join(GROUP_ALIAS.get(g.strip(), g.strip())
                       for g in (args.models or "").split(",") if g.strip())
-    script = onstart_script(groups)
-    if len(script) > 4048:
-        sys.exit(f"onstart is {len(script)} chars, over Vast's 4048 limit.")
+    tok = os.environ.get("HF_TOKEN", "").strip()
 
     print(f"Offer {args.offer_id}")
     print(f"  image      {args.image}")
@@ -371,20 +349,33 @@ def cmd_rent(args):
     # the value "1"; plain variables are ordinary key/value pairs.
     # 1111 is the instance portal, the reverse proxy that serves ComfyUI and
     # mints an access token, which is also what handles image uploads properly.
+    # Port mappings go in env as keys like "-p 8080:8080" with the value "1";
+    # plain variables are ordinary pairs. OPEN_BUTTON_PORT=1111 is required:
+    # the image's supervisor scripts refuse to start any service without it,
+    # which is why nothing listened and the Open button did nothing.
     env = {
-        "-p 1111:1111": "1",          # instance portal
-        "-p 8080:8080": "1",          # ComfyUI
+        "-p 1111:1111": "1",          # Instance Portal, what Open opens
+        "-p 8080:8080": "1",          # ComfyUI behind the portal
         "OPEN_BUTTON_PORT": "1111",
-        "OPEN_BUTTON_TOKEN": "1",     # the portal generates an access token
+        "OPEN_BUTTON_TOKEN": "1",     # the portal mints an access token
         "DATA_DIRECTORY": "/workspace/",
+        "PROVISIONING_SCRIPT": PROVISION_URL,
     }
+    if tok:
+        env["HF_TOKEN"] = tok
+    if groups:
+        env["COMFY_GROUPS"] = groups
+
+    # No runtype, so the image's own ENTRYPOINT runs: environment setup, then
+    # Supervisor, then our provisioning script. The ssh runtype replaces that
+    # entrypoint, so Supervisor never started and neither did ComfyUI or the
+    # portal. There is no runtype that both keeps the entrypoint and gives
+    # ssh, and the portal's own terminal replaces ssh.
     res = api(f"/asks/{args.offer_id}/", "PUT", {
         "client_id": "me",
         "image": args.image,
         "disk": args.disk,
         "label": args.label,
-        "onstart": script,
-        "runtype": "ssh",
         "env": env,
     })
     if not res.get("success"):
@@ -432,14 +423,14 @@ def cmd_setup_log(args):
         print("Your instances:  python3 vast_agent.py status")
         return 1
     print(f"status: {i.get('actual_status')}")
-    print("\nThe setup log is on the machine at /var/log/onstart.log.")
-    if i.get("ssh_host"):
-        print("Read it with:")
-        print(f"  ssh -p {i.get('ssh_port')} root@{i.get('ssh_host')} "
-              f"'tail -40 /var/log/onstart.log'")
-        print("Setup is finished when /workspace/SETUP_DONE exists.")
-    else:
-        print("No SSH details yet — the instance is still coming up.")
+    print("\nProvisioning output is in the Instance Portal:")
+    print("  https://cloud.vast.ai/instances/  ->  Open  ->  Logs")
+    print("\nOr on the machine, if you have ssh:")
+    print("  tail -40 /var/log/portal/provisioning.log")
+    print("  tail -40 /var/log/provisioning.log")
+    print("\nSetup is finished when /workspace/SETUP_DONE exists.")
+    print("ComfyUI is up long before that: the portal starts first, and")
+    print("models appear in the dropdowns as they land.")
     return 0
 
 

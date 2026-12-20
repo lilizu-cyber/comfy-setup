@@ -97,24 +97,36 @@ It resumes, so nothing already downloaded is fetched twice.
 
     python vast_agent.py open
 
-Prints the console link for whatever is running. ComfyUI is opened from
-**https://cloud.vast.ai/instances/** -> the instance -> **Open**.
+Then **https://cloud.vast.ai/instances/** -> the instance -> **Open**. That
+is the Instance Portal, and it is the only way in: it serves ComfyUI, holds
+the access token, shows the provisioning logs and has a terminal.
 
-`rent` publishes the ports the portal needs, so the console shows a link.
-Without them it offers an ssh tunnel command instead — that is what an
-instance rented before this change does, and `open` says so.
+ComfyUI is up within about a minute of renting, long before the models
+finish, because the portal starts first. Models appear in the dropdowns as
+they land; the provisioning script restarts ComfyUI at the end so it
+rescans.
 
-Do not start ComfyUI by hand. The image serves it through its own portal,
-which mints the access token and handles image uploads; a copy started
-outside the portal takes uploads and times out on them. If ComfyUI is not
-running, start the service, not a new process:
+Do not start ComfyUI by hand and do not tunnel to port 8080. Going round
+the portal is what made image uploads time out.
 
-    supervisorctl status
-    supervisorctl start comfyui
+## How the setup actually runs
 
-The ports published at rent time are 1111 (instance portal) and 8080
-(ComfyUI), with `OPEN_BUTTON_PORT=1111` and `OPEN_BUTTON_TOKEN=1`.
+Vast's base images boot in this order: environment setup, workspace sync,
+TLS, **Supervisor**, then `PROVISIONING_SCRIPT`. So `rent` passes
+`PROVISIONING_SCRIPT` pointing at this repo's `provision.sh`, and the
+services are already running when it starts.
 
+Two things are required and were the cause of a long evening:
+
+- **`OPEN_BUTTON_PORT=1111`** — the image's supervisor scripts refuse to
+  start any service without it. Nothing listens, and Open does nothing.
+- **No `runtype`.** The `ssh` runtype replaces the image's entrypoint, so
+  Supervisor never runs and neither ComfyUI nor the portal ever start. No
+  runtype means the entrypoint is kept. There is no runtype that keeps the
+  entrypoint *and* gives ssh — the portal's terminal replaces ssh.
+
+The old `onstart` approach could not work for that reason, however many
+times its script was fixed.
 ## The HF token is required
 
 The LTX-2.5 and DFR files are gated by Lightricks. Without a token the

@@ -468,12 +468,28 @@ def find_comfy_template(verbose=True):
     Instance Portal, COMFYUI_ARGS — is the thing that makes the Open button
     work, and reproducing it by hand is guesswork.
     """
-    r = api("/template/", "GET", soft=True)
-    if r.get("_status"):
+    # Template search needs select_filters: a URL-encoded JSON object as a
+    # query string. A bare GET answers 400. There is no free-text search, so
+    # filter on the image and narrow the rest here.
+    temps, tried = [], []
+    for flt in ({"image": {"eq": "vastai/comfy"}},
+                {"recommended": {"eq": True}},
+                {"count_created": {"gte": 0}}):      # effectively "everything"
+        qs = urllib.parse.urlencode(
+            {"select_filters": json.dumps(flt)})
+        r = api(f"/template/?{qs}", "GET", soft=True)
+        tried.append((flt, r.get("_status")))
+        if r.get("_status"):
+            continue
+        temps = r.get("templates") or r.get("results") or []
+        if temps:
+            break
+    if not temps:
         if verbose:
-            print(f"  (template lookup returned {r['_status']})")
+            for flt, st in tried:
+                print(f"  (template search {flt} -> "
+                      f"{st or 'no templates'})")
         return None
-    temps = r.get("templates") or r.get("results") or []
 
     def tag_of(t):
         return f"{t.get('image', '')}:{t.get('tag', '')}"
@@ -495,9 +511,13 @@ def find_comfy_template(verbose=True):
     cuda13 = [t for t in own if re.search(r"cuda-1[3-9]", tag_of(t))]
     if not cuda13:
         if verbose:
-            print("  (no CUDA 13+ ComfyUI template found; these exist:)")
-            for t in own[:6]:
-                print(f"     {tag_of(t)}")
+            if not any(t.get("tag") for t in own):
+                print("  (the search did not return image tags, so the CUDA")
+                print("   version cannot be checked here. Pass --template)")
+            else:
+                print("  (no CUDA 13+ ComfyUI template found; these exist:)")
+                for t in own[:6]:
+                    print(f"     {tag_of(t)}")
         return None
 
     # Newest CUDA first, then newest ComfyUI version.
@@ -525,27 +545,34 @@ def cmd_templates(args):
     template is edited, so it is looked up rather than stored here.
     """
     q = args.query
-    r = api("/template/", "GET", soft=True)
-    if r.get("_status"):
-        print(f"Template search returned {r['_status']}.")
-        print("Get the hash from the console instead: open the template at")
-        print("https://cloud.vast.ai/templates/ and copy the hash from its URL.")
-        return 1
-    temps = r.get("templates") or r.get("results") or []
-    hits = [t for t in temps
-            if q.lower() in str(t.get("name", "")).lower()
-            or q.lower() in str(t.get("image", "")).lower()]
+    hits = []
+    for flt in ({"image": {"eq": f"vastai/{q}"}},
+                {"recommended": {"eq": True}},
+                {"count_created": {"gte": 0}}):
+        qs = urllib.parse.urlencode({"select_filters": json.dumps(flt)})
+        r = api(f"/template/?{qs}", "GET", soft=True)
+        if r.get("_status"):
+            print(f"  search {flt} -> {r['_status']}")
+            continue
+        temps = r.get("templates") or r.get("results") or []
+        hits = [t for t in temps
+                if q.lower() in str(t.get("name", "")).lower()
+                or q.lower() in str(t.get("image", "")).lower()] or temps
+        if hits:
+            break
     if not hits:
-        print(f"No template matching {q!r} in {len(temps)} results.")
-        print("Browse https://cloud.vast.ai/templates/ and copy the hash")
-        print("from the template's URL.")
+        print("\nNo templates came back. Get the hash from the console:")
+        print("  https://cloud.vast.ai/templates/ — open the ComfyUI template")
+        print("  (image vastai/comfy, cuda-13) and copy the 32-character hash")
+        print("  out of its URL.")
         return 1
-    for t in hits[:10]:
+    for t in hits[:12]:
+        tag = f"{t.get('image', '?')}:{t.get('tag', '')}"
         print(f"{t.get('hash_id', '?')}  {t.get('name', '?')}")
-        print(f"    image {t.get('image', '?')}:{t.get('tag', '')}")
+        print(f"    {tag}")
     print("\nRent with it:")
-    print(f"  python3 vast_agent.py rent <offer> --template {hits[0].get('hash_id')}"
-          " --models qwen")
+    print(f"  python3 vast_agent.py rent <offer> "
+          f"--template {hits[0].get('hash_id')} --models qwen")
     return 0
 
 

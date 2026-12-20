@@ -122,6 +122,12 @@ config and `COMFYUI_ARGS` (ComfyUI runs on port 18188 behind the portal, not
 8080). Reproducing all of that by hand in the API is guesswork, and getting
 any of it wrong means the Open button does nothing.
 
+It only ever picks a **CUDA 13 or newer** ComfyUI template, newest first.
+A cuda-12 image will not start on the machines `search` lists, since those
+are filtered to `cuda_max_good >= 13.2` and the two driver families are
+separate — it would boot to `exited` and still bill. If no CUDA 13+ template
+exists, `rent` stops and prints what it did find.
+
 The hash is derived from the template's contents and changes whenever the
 template is edited, so look it up rather than saving it. If the search
 endpoint doesn't answer, open https://cloud.vast.ai/templates/, find the

@@ -33,6 +33,7 @@ BEFORE FIRST USE — two things:
 import argparse
 import json
 import os
+import re
 import sys
 import urllib.error
 import urllib.parse
@@ -389,8 +390,9 @@ def cmd_rent(args):
         print("     config would come from this script's own guesses, and the")
         print("     Open button may not work.")
         print("     Get the hash from https://cloud.vast.ai/templates/ (it is")
-        print("     in the template's URL) and pass --template <hash>,")
-        print("     or --no-template to go ahead anyway.")
+        print("     in the template's URL) and pass --template <hash>.")
+        print("     It must be a CUDA 13+ ComfyUI template: a cuda-12 image")
+        print("     will not start on the machines search lists.")
         print("Nothing rented.")
         return 1
 
@@ -472,7 +474,11 @@ def find_comfy_template(verbose=True):
             print(f"  (template lookup returned {r['_status']})")
         return None
     temps = r.get("templates") or r.get("results") or []
-    # Vast's own image, not someone else's template built on it.
+
+    def tag_of(t):
+        return f"{t.get('image', '')}:{t.get('tag', '')}"
+
+    # Vast's own ComfyUI image, not someone else's template built on it.
     own = [t for t in temps
            if str(t.get("image", "")).startswith("vastai/comfy")]
     if not own:
@@ -481,12 +487,34 @@ def find_comfy_template(verbose=True):
         if verbose:
             print(f"  (no ComfyUI template among {len(temps)} results)")
         return None
-    # Prefer a recommended one if the field is there, else the first.
-    own.sort(key=lambda t: (not t.get("recommended", False),
-                            str(t.get("name", ""))))
-    t = own[0]
+
+    # CUDA 13 or newer, and nothing else. search only lists machines with
+    # cuda_max_good >= 13.2, and a 12.x image will not start on a 13.x driver:
+    # the two families are separate. A cuda-12 template would boot to exited
+    # and still bill.
+    cuda13 = [t for t in own if re.search(r"cuda-1[3-9]", tag_of(t))]
+    if not cuda13:
+        if verbose:
+            print("  (no CUDA 13+ ComfyUI template found; these exist:)")
+            for t in own[:6]:
+                print(f"     {tag_of(t)}")
+        return None
+
+    # Newest CUDA first, then newest ComfyUI version.
+    def version_key(t):
+        tag = tag_of(t)
+        cuda = re.search(r"cuda-(\d+)\.(\d+)", tag)
+        ver = re.search(r"v(\d+)\.(\d+)\.(\d+)", tag)
+        return (
+            tuple(-int(x) for x in cuda.groups()) if cuda else (0, 0),
+            tuple(-int(x) for x in ver.groups()) if ver else (0, 0, 0),
+        )
+
+    cuda13.sort(key=version_key)
+    t = cuda13[0]
     if verbose:
         print(f"  template   {t.get('name')}  ({t.get('hash_id')})")
+        print(f"             {tag_of(t)}")
     return t.get("hash_id")
 
 

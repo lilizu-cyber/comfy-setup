@@ -109,6 +109,25 @@ rescans.
 Do not start ComfyUI by hand and do not tunnel to port 8080. Going round
 the portal is what made image uploads time out.
 
+## Rent from Vast's own ComfyUI template
+
+    python vast_agent.py templates
+    python vast_agent.py rent <offer> --template <hash> --models qwen
+
+This is the documented path and the one to use. Vast's recommended ComfyUI
+template already carries the image, the published ports, the Instance Portal
+config and `COMFYUI_ARGS` (ComfyUI runs on port 18188 behind the portal, not
+8080). Reproducing all of that by hand in the API is guesswork, and getting
+any of it wrong means the Open button does nothing.
+
+The hash is derived from the template's contents and changes whenever the
+template is edited, so look it up rather than saving it. If the search
+endpoint doesn't answer, open https://cloud.vast.ai/templates/, find the
+ComfyUI template, and copy the hash from its URL.
+
+Renting without `--template` still works but falls back to this script's own
+guesses about ports and the portal; `rent` warns when you do.
+
 ## How the setup actually runs
 
 Vast's base images boot in this order: environment setup, workspace sync,

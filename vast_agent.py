@@ -328,6 +328,11 @@ def cmd_rent(args):
     print(f"  disk       {args.disk} GB")
     print(f"  setup repo {SETUP_REPO}")
     print(f"  models     {groups or 'everything in install_all.py'}")
+    if not args.template:
+        print("\n  !! No --template. The portal, ports and ComfyUI args then")
+        print("     come from this script's guesses rather than from Vast's")
+        print("     own ComfyUI template, which is what makes the Open button")
+        print("     work. Find it:  python3 vast_agent.py templates")
     needs_token = (not groups) or any(
         g.startswith("ltx") for g in groups.split(","))
     if needs_token and not os.environ.get("HF_TOKEN", "").strip():
@@ -371,13 +376,17 @@ def cmd_rent(args):
     # entrypoint, so Supervisor never started and neither did ComfyUI or the
     # portal. There is no runtype that both keeps the entrypoint and gives
     # ssh, and the portal's own terminal replaces ssh.
-    res = api(f"/asks/{args.offer_id}/", "PUT", {
-        "client_id": "me",
-        "image": args.image,
-        "disk": args.disk,
-        "label": args.label,
-        "env": env,
-    })
+    body = {"client_id": "me", "disk": args.disk,
+            "label": args.label, "env": env}
+    if args.template:
+        # The template supplies image, ports, portal config and COMFYUI_ARGS.
+        # Don't send image or runtype alongside it: template values merge with
+        # request parameters by rules Vast doesn't document, and overriding
+        # the image is how you end up with the portal half-configured.
+        body["template_hash_id"] = args.template
+    else:
+        body["image"] = args.image
+    res = api(f"/asks/{args.offer_id}/", "PUT", body)
     if not res.get("success"):
         sys.exit(f"Rent failed: {res}")
 
@@ -431,6 +440,37 @@ def cmd_setup_log(args):
     print("\nSetup is finished when /workspace/SETUP_DONE exists.")
     print("ComfyUI is up long before that: the portal starts first, and")
     print("models appear in the dropdowns as they land.")
+    return 0
+
+
+def cmd_templates(args):
+    """Find Vast's own ComfyUI template and print its hash_id.
+
+    The hash is derived from the template's contents and changes whenever the
+    template is edited, so it is looked up rather than stored here.
+    """
+    q = args.query
+    r = api("/template/", "GET", soft=True)
+    if r.get("_status"):
+        print(f"Template search returned {r['_status']}.")
+        print("Get the hash from the console instead: open the template at")
+        print("https://cloud.vast.ai/templates/ and copy the hash from its URL.")
+        return 1
+    temps = r.get("templates") or r.get("results") or []
+    hits = [t for t in temps
+            if q.lower() in str(t.get("name", "")).lower()
+            or q.lower() in str(t.get("image", "")).lower()]
+    if not hits:
+        print(f"No template matching {q!r} in {len(temps)} results.")
+        print("Browse https://cloud.vast.ai/templates/ and copy the hash")
+        print("from the template's URL.")
+        return 1
+    for t in hits[:10]:
+        print(f"{t.get('hash_id', '?')}  {t.get('name', '?')}")
+        print(f"    image {t.get('image', '?')}:{t.get('tag', '')}")
+    print("\nRent with it:")
+    print(f"  python3 vast_agent.py rent <offer> --template {hits[0].get('hash_id')}"
+          " --models qwen")
     return 0
 
 
@@ -534,6 +574,10 @@ def main():
                         "ltx, h3, dfr, or the exact group names. Default: "
                         "everything switched on in install_all.py (~150 GB). "
                         'e.g. --models qwen  pulls ~40 GB and is quick.')
+    r.add_argument("--template", metavar="HASH",
+                   help="rent from a Vast template, which supplies the image, "
+                        "ports, portal and ComfyUI args. Strongly preferred: "
+                        "find it with  vast_agent.py templates")
     r.add_argument("--image", default=IMAGE,
                    help=f"docker image, default {IMAGE}")
     r.set_defaults(fn=cmd_rent)
@@ -544,6 +588,11 @@ def main():
     lg = sub.add_parser("setup-log", help="how the self-setup is going")
     lg.add_argument("instance_id", type=int)
     lg.set_defaults(fn=cmd_setup_log)
+
+    tp = sub.add_parser("templates", help="find a template's hash_id")
+    tp.add_argument("query", nargs="?", default="comfy",
+                    help="match on name or image. Default: comfy")
+    tp.set_defaults(fn=cmd_templates)
 
     k = sub.add_parser("add-key", help="put your ssh key on the Vast account")
     k.add_argument("--key", metavar="PATH",

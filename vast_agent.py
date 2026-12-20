@@ -206,6 +206,7 @@ def onstart_script(groups=""):
     export = f"export HF_TOKEN={tok}\n" if tok else ""
     if groups:
         export += f"export COMFY_GROUPS={groups}\n"
+    port = COMFY_PORT
     return f"""set -x
 echo "=== setup started $(date) ==="
 {export}mkdir -p /workspace && cd /workspace
@@ -217,6 +218,15 @@ C=$(ls -d /opt/workspace-internal/ComfyUI /workspace/ComfyUI /opt/ComfyUI 2>/dev
 echo "comfy at $C"
 mkdir -p "$C/user/default/workflows"
 cp -rv setup/workflows/* "$C/user/default/workflows/" || echo NO_WORKFLOWS
+# The image does not reliably bring ComfyUI up by itself once provisioning
+# has run, so start it if nothing is on the port. Guarded, so we never end
+# up with two copies fighting over 8080.
+sleep 5
+PY=$(ls /venv/main/bin/python /venv/comfyui/bin/python "$C/venv/bin/python" 2>/dev/null | head -1)
+[ -n "$PY" ] || PY=$(command -v python3)
+ss -lntn | grep -q ":{port} " || (cd "$C" && nohup "$PY" main.py --listen 127.0.0.1 --port {port} >/workspace/comfy.log 2>&1 &)
+sleep 12
+ss -lntn | grep ":{port} " && echo COMFY_UP || echo COMFY_NOT_LISTENING
 echo "=== setup finished $(date) ==="
 touch /workspace/SETUP_DONE
 """

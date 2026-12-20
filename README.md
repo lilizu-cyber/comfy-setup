@@ -112,6 +112,19 @@ Set it before renting, and `rent` passes it to the machine:
 
 `rent` warns and asks for confirmation if it is missing.
 
+## If ComfyUI isn't listening
+
+"Connection refused" through the tunnel means ComfyUI isn't running on the
+machine, not that the tunnel is wrong. The onstart starts it now, but if it
+ever isn't up, on the machine:
+
+    ss -lntp | grep 8080 || (cd /opt/workspace-internal/ComfyUI && \
+      nohup /venv/main/bin/python main.py --listen 127.0.0.1 --port 8080 \
+      >/workspace/comfy.log 2>&1 &)
+
+Then `ss -lntp | grep 8080` to confirm. `/workspace/comfy.log` has the
+reason if it refuses to start.
+
 ## Opening ComfyUI
 
     python vast_agent.py open

@@ -31,6 +31,8 @@ BEFORE FIRST USE — two things:
 import argparse
 import json
 import os
+import subprocess
+import time
 import sys
 import urllib.error
 import urllib.parse
@@ -392,7 +394,7 @@ def cmd_rent(args):
     iid = res.get("new_contract")
     print(f"\nRented. Instance {iid}.")
     print("It is now installing models and copying workflows by itself.")
-    print(f"\n  python3 vast_agent.py open {iid}          <- url + tunnel")
+    print(f"\n  python3 vast_agent.py tunnel {iid}        <- then open the url")
     if groups and groups != "all":
         print("\nTo add the rest later, on the machine:")
         print("  COMFY_GROUPS=ltx,ltx_dfr python3 /workspace/setup/install_all.py")
@@ -495,6 +497,59 @@ def cmd_open(args):
     return 0
 
 
+def cmd_tunnel(args):
+    """Open the ssh tunnel in the background and print the URL.
+
+    ComfyUI listens on 127.0.0.1 inside the container, so it is reachable
+    only through this tunnel. That is deliberate: a ComfyUI open to the
+    internet is an open GPU for anyone who finds it.
+    """
+    insts = [x for x in list_instances()
+             if x.get("actual_status") == "running"
+             and (not args.instance_id or x.get("id") == args.instance_id)]
+    if not insts:
+        print("Nothing running. python3 vast_agent.py status")
+        return 1
+    i = insts[0]
+    host, port = i.get("ssh_host"), i.get("ssh_port")
+    if not host:
+        print("No ssh details yet. Give it a minute.")
+        return 1
+    key = ssh_key_path()
+    cmd = ["ssh", "-i", key, "-p", str(port), f"root@{host}",
+           "-N",                                    # no shell, forward only
+           "-o", "StrictHostKeyChecking=accept-new",
+           "-o", "ServerAliveInterval=30",          # survive an idle hour
+           "-o", "ExitOnForwardFailure=yes",        # fail loudly, not silently
+           "-L", f"{COMFY_PORT}:localhost:{COMFY_PORT}"]
+    print(f"Tunnelling to instance {i['id']} ...")
+    try:
+        if os.name == "nt":
+            # DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP: outlives this shell
+            p = subprocess.Popen(cmd, creationflags=0x00000008 | 0x00000200,
+                                 stdout=subprocess.DEVNULL,
+                                 stderr=subprocess.DEVNULL)
+        else:
+            p = subprocess.Popen(cmd, start_new_session=True,
+                                 stdout=subprocess.DEVNULL,
+                                 stderr=subprocess.DEVNULL)
+    except FileNotFoundError:
+        print("No ssh on this machine. On Windows: Settings -> Apps ->")
+        print("Optional features -> OpenSSH Client.")
+        return 1
+    time.sleep(6)
+    if p.poll() is not None:
+        print("The tunnel died immediately. Run it in the foreground to see why:")
+        print("  " + " ".join(cmd))
+        return 1
+    print(f"\n  http://localhost:{COMFY_PORT}\n")
+    print(f"Running in the background as pid {p.pid}; it keeps working after")
+    print("you close this window. To stop it:")
+    print(f"  taskkill /PID {p.pid} /F" if os.name == "nt"
+          else f"  kill {p.pid}")
+    return 0
+
+
 def cmd_destroy(args):
     if input(f"Destroy instance {args.instance_id}? Type yes: ").strip().lower() != "yes":
         print("Left running.")
@@ -562,6 +617,11 @@ def main():
     o.add_argument("instance_id", type=int, nargs="?",
                    help="default: whatever is running")
     o.set_defaults(fn=cmd_open)
+
+    t = sub.add_parser("tunnel", help="open the tunnel and print the url")
+    t.add_argument("instance_id", type=int, nargs="?",
+                   help="default: whatever is running")
+    t.set_defaults(fn=cmd_tunnel)
 
     d = sub.add_parser("destroy", help="stop paying for an instance")
     d.add_argument("instance_id", type=int)

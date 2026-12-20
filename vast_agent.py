@@ -360,12 +360,16 @@ def cmd_rent(args):
     # which is why nothing listened and the Open button did nothing.
     env = {
         "-p 1111:1111": "1",          # Instance Portal, what Open opens
-        "-p 8080:8080": "1",          # ComfyUI behind the portal
+        "-p 8188:8188": "1",          # ComfyUI, proxied from 18188
+        "-p 8080:8080": "1",          # Jupyter, and older builds' ComfyUI
         "OPEN_BUTTON_PORT": "1111",
         "OPEN_BUTTON_TOKEN": "1",     # the portal mints an access token
         "DATA_DIRECTORY": "/workspace/",
         "PROVISIONING_SCRIPT": PROVISION_URL,
     }
+    # Deliberately NOT set: PORTAL_CONFIG and COMFYUI_ARGS. The image ships
+    # its own, listing ComfyUI on 18188 behind the portal, and a half-right
+    # override is how the Open button ends up pointing at nothing.
     if tok:
         env["HF_TOKEN"] = tok
     if groups:

@@ -127,22 +127,6 @@ reason if it refuses to start.
 
 ## Opening ComfyUI
 
-    python vast_agent.py tunnel
-
-Opens the ssh tunnel in the background and prints
-**http://localhost:8080**. It keeps running after you close the PowerShell
-window, and it reconnects nothing by itself — if the page stops loading,
-run it again.
-
-ComfyUI listens on 127.0.0.1 inside the container, so the tunnel is the
-only way in. That is on purpose: a ComfyUI exposed to the internet has no
-password and is an open GPU for whoever finds it.
-
-`python vast_agent.py open` prints the same commands without running them,
-for when you want to see or edit them.
-
-## Opening ComfyUI (the manual way)
-
     python vast_agent.py open
 
 Prints, for whatever is running, the tunnel command with your key already

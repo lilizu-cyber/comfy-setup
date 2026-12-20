@@ -1,0 +1,9 @@
+# Normalise line endings. Without this, a Windows checkout shows every file
+# as modified (CRLF vs LF), and a later `git pull` can refuse with "local
+# changes would be overwritten" — leaving you on stale code silently.
+* text=auto
+
+# These run on Linux and MUST stay LF. A CRLF shebang line fails with
+# "bad interpreter: /usr/bin/env bash^M".
+*.sh text eol=lf
+*.py text eol=lf

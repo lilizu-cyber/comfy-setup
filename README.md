@@ -100,12 +100,20 @@ It resumes, so nothing already downloaded is fetched twice.
 Prints the console link for whatever is running. ComfyUI is opened from
 **https://cloud.vast.ai/instances/** -> the instance -> **Open**.
 
-Do not start ComfyUI by hand and do not tunnel to port 8080. The image
-serves it through its own portal, and going round that is what makes image
-uploads time out. If ComfyUI is not up, the service is what to start:
+`rent` publishes the ports the portal needs, so the console shows a link.
+Without them it offers an ssh tunnel command instead — that is what an
+instance rented before this change does, and `open` says so.
+
+Do not start ComfyUI by hand. The image serves it through its own portal,
+which mints the access token and handles image uploads; a copy started
+outside the portal takes uploads and times out on them. If ComfyUI is not
+running, start the service, not a new process:
 
     supervisorctl status
     supervisorctl start comfyui
+
+The ports published at rent time are 1111 (instance portal) and 8080
+(ComfyUI), with `OPEN_BUTTON_PORT=1111` and `OPEN_BUTTON_TOKEN=1`.
 
 ## The HF token is required
 

@@ -68,6 +68,14 @@ def access_lines(i, indent=""):
     """
     out = [indent + "ComfyUI:  https://cloud.vast.ai/instances/"
                     f"  ->  instance {i['id']}  ->  Open"]
+    # On an instance rented before ports were published, the console offers an
+    # ssh command instead of a link. Say so rather than letting it look broken.
+    ports = i.get("ports") or {}
+    if ports and not any(str(k).startswith(("1111", "8080")) for k in ports):
+        out.append(indent + "          (this instance has no published port, "
+                            "so the console gives an ssh command instead —")
+        out.append(indent + "           rent again on the current code to get "
+                            "a real link)")
     host, port = i.get("ssh_host"), i.get("ssh_port")
     if host:
         out.append(indent + f'Log:      ssh -i {ssh_key_path()} -p {port} '
@@ -358,6 +366,18 @@ def cmd_rent(args):
         print("Nothing rented.")
         return 0
 
+    # Publishing the ports is what gives the console an Open button instead of
+    # an ssh command. Port mappings go in env as keys like "-p 8080:8080" with
+    # the value "1"; plain variables are ordinary key/value pairs.
+    # 1111 is the instance portal, the reverse proxy that serves ComfyUI and
+    # mints an access token, which is also what handles image uploads properly.
+    env = {
+        "-p 1111:1111": "1",          # instance portal
+        "-p 8080:8080": "1",          # ComfyUI
+        "OPEN_BUTTON_PORT": "1111",
+        "OPEN_BUTTON_TOKEN": "1",     # the portal generates an access token
+        "DATA_DIRECTORY": "/workspace/",
+    }
     res = api(f"/asks/{args.offer_id}/", "PUT", {
         "client_id": "me",
         "image": args.image,
@@ -365,6 +385,7 @@ def cmd_rent(args):
         "label": args.label,
         "onstart": script,
         "runtype": "ssh",
+        "env": env,
     })
     if not res.get("success"):
         sys.exit(f"Rent failed: {res}")

@@ -93,6 +93,20 @@ until the models are there. To add a group later, on the machine:
 
 It resumes, so nothing already downloaded is fetched twice.
 
+## Opening ComfyUI
+
+    python vast_agent.py open
+
+Prints the console link for whatever is running. ComfyUI is opened from
+**https://cloud.vast.ai/instances/** -> the instance -> **Open**.
+
+Do not start ComfyUI by hand and do not tunnel to port 8080. The image
+serves it through its own portal, and going round that is what makes image
+uploads time out. If ComfyUI is not up, the service is what to start:
+
+    supervisorctl status
+    supervisorctl start comfyui
+
 ## The HF token is required
 
 The LTX-2.5 and DFR files are gated by Lightricks. Without a token the
@@ -111,22 +125,6 @@ Set it before renting, and `rent` passes it to the machine:
     export HF_TOKEN=hf_...          # bash
 
 `rent` warns and asks for confirmation if it is missing.
-
-## Opening ComfyUI
-
-    python vast_agent.py open
-
-Prints, for whatever is running, the tunnel command with your key already
-in it, the URL to open, and the log command. `rent` and `status` print the
-same lines, so you never have to reassemble them.
-
-ComfyUI is reached through an ssh tunnel: run the printed `ssh ... -L 8080`
-command, leave that window open, and browse to **http://localhost:8080**.
-Close the window and the page dies. If the instance also maps the port to
-its public IP, `open` shows that as a `Direct:` line, which needs no tunnel.
-
-The key in those commands comes from `VAST_SSH_KEY`, else the first of
-`~/.ssh/vast_ai_ssh_key`, `id_ed25519`, `id_rsa` that exists.
 
 ## SSH, for reading the setup log
 

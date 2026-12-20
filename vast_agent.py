@@ -57,33 +57,23 @@ def ssh_key_path():
     return os.path.join(d, SSH_KEY_NAMES[0])      # best guess, for the hint
 
 
-# ComfyUI's port inside the container. The Vast image serves its portal here.
-COMFY_PORT = 8080
 
 
 def access_lines(i, indent=""):
-    """Every way into this machine, ready to paste. i is an instance dict."""
+    """How to reach this machine.
+
+    ComfyUI is served by the image's own portal, which handles uploads and
+    authentication. Do not start ComfyUI by hand and do not tunnel to it:
+    going round the portal is what made image uploads time out.
+    """
+    out = [indent + "ComfyUI:  https://cloud.vast.ai/instances/"
+                    f"  ->  instance {i['id']}  ->  Open"]
     host, port = i.get("ssh_host"), i.get("ssh_port")
-    if not host:
-        return [indent + "No ssh details yet — still coming up."]
-    k = ssh_key_path()
-    out = [
-        indent + f"ComfyUI:  ssh -i {k} -p {port} root@{host} "
-                 f"-L {COMFY_PORT}:localhost:{COMFY_PORT}",
-        indent + f"          then open  http://localhost:{COMFY_PORT}"
-                 "   (keep that window open)",
-        indent + f"Log:      ssh -i {k} -p {port} root@{host} "
-                 '"tail -40 /var/log/onstart.log"',
-    ]
-    # Vast also maps container ports to the host when the image asks for it.
-    ip = i.get("public_ipaddr")
-    ports = i.get("ports") or {}
-    mapped = ports.get(f"{COMFY_PORT}/tcp") or ports.get(str(COMFY_PORT))
-    if ip and mapped:
-        hp = mapped[0].get("HostPort") if isinstance(mapped, list) else None
-        if hp:
-            out.append(indent + f"Direct:   http://{ip.strip()}:{hp}"
-                                "   (no tunnel needed, if the host allows it)")
+    if host:
+        out.append(indent + f'Log:      ssh -i {ssh_key_path()} -p {port} '
+                            f'root@{host} "tail -40 /var/log/onstart.log"')
+    else:
+        out.append(indent + "Log:      no ssh details yet, still coming up.")
     return out
 
 # A git repo with install_all.py at the top and a workflows/ folder of .json.
@@ -382,7 +372,7 @@ def cmd_rent(args):
     iid = res.get("new_contract")
     print(f"\nRented. Instance {iid}.")
     print("It is now installing models and copying workflows by itself.")
-    print(f"\n  python3 vast_agent.py open {iid}          <- url + tunnel")
+    print(f"\n  python3 vast_agent.py open {iid}          <- how to open it")
     if groups and groups != "all":
         print("\nTo add the rest later, on the machine:")
         print("  COMFY_GROUPS=ltx,ltx_dfr python3 /workspace/setup/install_all.py")
@@ -464,7 +454,7 @@ def cmd_add_key(args):
 
 
 def cmd_open(args):
-    """Print the URL and the tunnel command for an instance."""
+    """Print how to reach an instance."""
     insts = list_instances()
     if args.instance_id:
         insts = [x for x in insts if x.get("id") == args.instance_id]
@@ -548,7 +538,7 @@ def main():
                    help="path to the .pub file, default ~/.ssh/id_ed25519.pub")
     k.set_defaults(fn=cmd_add_key)
 
-    o = sub.add_parser("open", help="the ComfyUI url and tunnel command")
+    o = sub.add_parser("open", help="how to reach a running instance")
     o.add_argument("instance_id", type=int, nargs="?",
                    help="default: whatever is running")
     o.set_defaults(fn=cmd_open)

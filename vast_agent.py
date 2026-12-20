@@ -72,13 +72,17 @@ def access_lines(i, indent=""):
     """
     out = [indent + "Open it:  https://cloud.vast.ai/instances/"
                     f"  ->  instance {i['id']}  ->  Open",
-           indent + "          the portal page lists ComfyUI, its logs and a "
-                    "terminal"]
+           indent + "          the portal page lists ComfyUI, Jupyter, the "
+                    "logs and a terminal"]
+    host, port = i.get("ssh_host"), i.get("ssh_port")
+    if host:
+        out.append(indent + f'Shell:    ssh -i {ssh_key_path()} -p {port} '
+                            f'root@{host}')
     # An instance rented before the ports were published has no portal at all,
     # so the console falls back to an ssh command. Say so rather than letting
     # the Open button look broken.
     ports = i.get("ports") or {}
-    if ports and not any(str(k).startswith("1111") for k in ports):
+    if ports and not any(str(k).startswith(("1111", "8188")) for k in ports):
         out.append(indent + "")
         out.append(indent + "NOTE: this instance has no portal (rented on the "
                             "old code). Destroy it and")
@@ -351,59 +355,67 @@ def cmd_rent(args):
     # the value "1"; plain variables are ordinary key/value pairs.
     # 1111 is the instance portal, the reverse proxy that serves ComfyUI and
     # mints an access token, which is also what handles image uploads properly.
-    # Port mappings go in env as keys like "-p 8080:8080" with the value "1";
-    # plain variables are ordinary pairs. OPEN_BUTTON_PORT=1111 is required:
-    # the image's supervisor scripts refuse to start any service without it,
-    # which is why nothing listened and the Open button did nothing.
+    # This is Vast's own ComfyUI template, as its CLI command spells it out,
+    # not a reconstruction. Every value here comes from that template.
+    #
+    # Two things matter most and were what broke every earlier attempt:
+    #   onstart "entrypoint.sh" runs the image's own entrypoint, so Supervisor
+    #     starts and with it ComfyUI and the Instance Portal. Without it the
+    #     ssh runtype replaces the entrypoint and nothing starts at all.
+    #   OPEN_BUTTON_PORT=1111, without which the supervisor scripts refuse to
+    #     start any service.
+    # ComfyUI itself listens on 18188 and is proxied to 8188 by Caddy; the
+    # portal on 11111 is proxied to 1111, which is what Open opens.
+    PORTAL = ("localhost:1111:11111:/:Instance Portal"
+              "|localhost:8188:18188:/:ComfyUI"
+              "|localhost:8288:18288:/docs:API Wrapper"
+              "|localhost:8080:18080:/:Jupyter"
+              "|localhost:8080:8080:/terminals/1:Jupyter Terminal"
+              "|localhost:8384:18384:/:Syncthing")
     env = {
-        "-p 1111:1111": "1",          # Instance Portal, what Open opens
-        "-p 8188:8188": "1",          # ComfyUI, proxied from 18188
-        "-p 8080:8080": "1",          # Jupyter, and older builds' ComfyUI
+        "-p 1111:1111": "1",      # Instance Portal, what Open opens
+        "-p 8188:8188": "1",      # ComfyUI, proxied from 18188
+        "-p 8288:8288": "1",      # API wrapper
+        "-p 8080:8080": "1",      # Jupyter and its terminal
+        "-p 8384:8384": "1",      # Syncthing
+        "-p 10100:10100": "1",
+        "-p 10200:10200": "1",
+        "-p 72299:72299": "1",
+        "COMFYUI_ARGS": ("--disable-auto-launch --disable-xformers "
+                         "--port 18188 --enable-cors-header"),
+        "COMFYUI_API_BASE": "http://localhost:18188",
+        "PORTAL_CONFIG": PORTAL,
         "OPEN_BUTTON_PORT": "1111",
-        "OPEN_BUTTON_TOKEN": "1",     # the portal mints an access token
+        "OPEN_BUTTON_TOKEN": "1",
+        "JUPYTER_DIR": "/",
         "DATA_DIRECTORY": "/workspace/",
+        # Ours: the models and workflows, run after Supervisor is up.
         "PROVISIONING_SCRIPT": PROVISION_URL,
     }
-    # Deliberately NOT set: PORTAL_CONFIG and COMFYUI_ARGS. The image ships
-    # its own, listing ComfyUI on 18188 behind the portal, and a half-right
-    # override is how the Open button ends up pointing at nothing.
     if tok:
         env["HF_TOKEN"] = tok
     if groups:
         env["COMFY_GROUPS"] = groups
 
-    # No runtype, so the image's own ENTRYPOINT runs: environment setup, then
-    # Supervisor, then our provisioning script. The ssh runtype replaces that
-    # entrypoint, so Supervisor never started and neither did ComfyUI or the
-    # portal. There is no runtype that both keeps the entrypoint and gives
-    # ssh, and the portal's own terminal replaces ssh.
-    # Use Vast's own ComfyUI template unless told otherwise: it carries the
-    # ports, portal config and ComfyUI args that make the Open button work.
-    template = args.template
-    if not template and not args.no_template:
-        template = find_comfy_template()
-
-    body = {"client_id": "me", "disk": args.disk,
-            "label": args.label, "env": env}
-    if not template and not args.no_template:
-        print("\n  !! Could not find Vast's ComfyUI template, so the portal")
-        print("     config would come from this script's own guesses, and the")
-        print("     Open button may not work.")
-        print("     Get the hash from https://cloud.vast.ai/templates/ (it is")
-        print("     in the template's URL) and pass --template <hash>.")
-        print("     It must be a CUDA 13+ ComfyUI template: a cuda-12 image")
-        print("     will not start on the machines search lists.")
-        print("Nothing rented.")
-        return 1
-
-    if template:
-        # The template supplies image, ports, portal config and COMFYUI_ARGS.
-        # Don't send image or runtype alongside it: template values merge with
-        # request parameters by rules Vast doesn't document, and overriding
-        # the image is how you end up with the portal half-configured.
-        body["template_hash_id"] = template
-    else:
-        body["image"] = args.image
+    body = {
+        "client_id": "me",
+        "image": args.image,
+        "disk": args.disk,
+        "label": args.label,
+        "env": env,
+        # --jupyter --ssh --direct in the CLI. Gives Jupyter and direct ssh,
+        # so there is still a way in if the portal misbehaves.
+        "runtype": "jupyter_direct",
+        "onstart": "entrypoint.sh",
+    }
+    if args.template:
+        # An explicit template replaces all of the above.
+        body = {"client_id": "me", "disk": args.disk, "label": args.label,
+                "template_hash_id": args.template, "env": {
+                    "PROVISIONING_SCRIPT": PROVISION_URL,
+                    **({"HF_TOKEN": tok} if tok else {}),
+                    **({"COMFY_GROUPS": groups} if groups else {}),
+                }}
     res = api(f"/asks/{args.offer_id}/", "PUT", body)
     if not res.get("success"):
         sys.exit(f"Rent failed: {res}")
@@ -676,15 +688,10 @@ def main():
                         "ltx, h3, dfr, or the exact group names. Default: "
                         "everything switched on in install_all.py (~150 GB). "
                         'e.g. --models qwen  pulls ~40 GB and is quick.')
-    r.add_argument("--no-template", action="store_true",
-                   help="do not use a Vast template; build the config here "
-                        "instead. Rarely what you want: the portal, and so "
-                        "the Open button, then depends on this script "
-                        "getting the ports right.")
     r.add_argument("--template", metavar="HASH",
-                   help="rent from a Vast template, which supplies the image, "
-                        "ports, portal and ComfyUI args. Strongly preferred: "
-                        "find it with  vast_agent.py templates")
+                   help="rent from a Vast template instead of the built-in "
+                        "ComfyUI config. Find one with  vast_agent.py "
+                        "templates")
     r.add_argument("--image", default=IMAGE,
                    help=f"docker image, default {IMAGE}")
     r.set_defaults(fn=cmd_rent)

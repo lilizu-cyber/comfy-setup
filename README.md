@@ -109,33 +109,29 @@ rescans.
 Do not start ComfyUI by hand and do not tunnel to port 8080. Going round
 the portal is what made image uploads time out.
 
-## Rent from Vast's own ComfyUI template
+## What rent sends
 
     python vast_agent.py rent <offer> --models qwen
 
-`rent` looks up Vast's own ComfyUI template and uses it, so this needs no
-extra flag. `templates` prints the hash if you want to see or pin it.
+The request is a copy of Vast's own ComfyUI template, value for value:
+eight published ports, the full `PORTAL_CONFIG`, `COMFYUI_ARGS` (ComfyUI
+listens on **18188** and Caddy proxies it to 8188), `OPEN_BUTTON_PORT=1111`,
+Jupyter and `runtype: jupyter_direct`, which gives Jupyter and direct ssh.
 
-This is the documented path and the only one that reliably works. Vast's recommended ComfyUI
-template already carries the image, the published ports, the Instance Portal
-config and `COMFYUI_ARGS` (ComfyUI runs on port 18188 behind the portal, not
-8080). Reproducing all of that by hand in the API is guesswork, and getting
-any of it wrong means the Open button does nothing.
+Two values in it are the whole reason earlier attempts failed:
 
-It only ever picks a **CUDA 13 or newer** ComfyUI template, newest first.
-A cuda-12 image will not start on the machines `search` lists, since those
-are filtered to `cuda_max_good >= 13.2` and the two driver families are
-separate — it would boot to `exited` and still bill. If no CUDA 13+ template
-exists, `rent` stops and prints what it did find.
+- **`onstart: "entrypoint.sh"`** — runs the image's own entrypoint, so
+  Supervisor starts and with it ComfyUI and the Instance Portal. Without it
+  the ssh/jupyter runtype replaces the entrypoint and nothing starts at all.
+- **`OPEN_BUTTON_PORT=1111`** — the supervisor scripts refuse to start any
+  service without it.
 
-The hash is derived from the template's contents and changes whenever the
-template is edited, so look it up rather than saving it. If the search
-endpoint doesn't answer, open https://cloud.vast.ai/templates/, find the
-ComfyUI template, and copy the hash from its URL.
+The only addition is `PROVISIONING_SCRIPT`, pointing at this repo's
+`provision.sh`, which Vast runs after Supervisor — so ComfyUI is serving
+within about a minute while the models download behind it.
 
-Renting without `--template` still works but falls back to this script's own
-guesses about ports and the portal; `rent` warns when you do.
-
+`--template <hash>` rents from a Vast template instead, if you ever want to;
+`templates` finds the hash.
 ## How the setup actually runs
 
 Vast's base images boot in this order: environment setup, workspace sync,

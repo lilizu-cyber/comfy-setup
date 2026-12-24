@@ -220,6 +220,8 @@ GROUP_ALIAS = {
     "ltx": "ltx",
     "h3": "h3",
     "dfr": "ltx,ltx_dfr",
+    "relayvsr": "relayvsr",
+    "upscale-models": "relayvsr",
     "all": "all",
     "none": "none",
 }

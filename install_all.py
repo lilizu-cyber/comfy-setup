@@ -41,6 +41,9 @@ ENABLE = {
                         # and the temporal upscaler. This is the three-pass
                         # workflow that holds faces together — see README.
                         # Needs "ltx" on as well.
+    "relayvsr": False,  # RelayVSR x2 video upscaler, native in ComfyUI since
+                        # 0.42 — no custom nodes. ~5.3 GB. Trained for the
+                        # upscale step after H3, flicker suppression first.
     "ltx_dfr_bf16": False,  # The bf16 text encoders the DFR template names
                         # (~34 GB). You already have the same 12B encoder at
                         # int8 from "ltx"; point the CLIPLoader at that and
@@ -87,6 +90,13 @@ GROUPS = {
         # it ghosts. The file is small, so pull it either way.
         ("latent_upscale_models", "Lightricks/LTX-2.5",
          "latent_upscale_models/ltx-2.5-latent-temporal-upscaler-x2-bf16-1.0.safetensors"),
+    ],
+    "relayvsr": [
+        # x2, the one to use after H3. Swap x2 -> x4 in both names for 4x.
+        ("diffusion_models", "Comfy-Org/RelayVSR",
+         "diffusion_models/relayvsr_x2_lightx2v_int8_convrot.safetensors"),
+        ("vae", "Comfy-Org/RelayVSR",
+         "vae/relayvsr_flash_vae_x2_fp32.safetensors"),
     ],
     "ltx_dfr_bf16": [
         ("text_encoders", "Lightricks/LTX-2.5",

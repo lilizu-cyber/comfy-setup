@@ -197,12 +197,31 @@ def list_instances():
 
 
 # Friendly names for install groups, so "--models qwen" works.
+# Custom node sets, by short name.
+NODE_SETS = {
+    # Video upscaling: SeedVR2 does the upscale, VideoHelperSuite loads and
+    # saves the video with its audio. SeedVR2 fetches its own model on first
+    # run, so no model download is needed here — hence --models none.
+    "upscale": [
+        "https://github.com/numz/ComfyUI-SeedVR2_VideoUpscaler.git",
+        "https://github.com/Kosinkadink/ComfyUI-VideoHelperSuite.git",
+    ],
+}
+
+# Ready-made combinations: what to install, and what not to.
+PRESETS = {
+    # 24 GB card, ~60 GB disk, start with the 3B model. No ComfyUI models at
+    # all: the two node packs and nothing else.
+    "upscale": {"nodes": "upscale", "models": "none", "disk": 60},
+}
+
 GROUP_ALIAS = {
     "qwen": "qwen21",
     "ltx": "ltx",
     "h3": "h3",
     "dfr": "ltx,ltx_dfr",
     "all": "all",
+    "none": "none",
 }
 
 def cmd_search(args):
@@ -324,18 +343,46 @@ def cmd_rent(args):
         sys.exit("SETUP_REPO is empty — set it at the top of this file first,\n"
                  "or the machine will boot with nothing on it.")
 
+    preset = PRESETS.get(args.preset or "", {})
+    if preset:
+        # Explicit flags still win over the preset.
+        if not args.models:
+            args.models = preset["models"]
+        if not args.nodes:
+            args.nodes = preset["nodes"]
+        if args.disk == 250:                     # untouched default
+            args.disk = preset["disk"]
+
     groups = ",".join(GROUP_ALIAS.get(g.strip(), g.strip())
                       for g in (args.models or "").split(",") if g.strip())
+
+    nodes = []
+    for n in (args.nodes or "").split(","):
+        n = n.strip()
+        if not n:
+            continue
+        if n in NODE_SETS:
+            nodes += NODE_SETS[n]
+        elif n.startswith("http"):
+            nodes.append(n)
+        else:
+            sys.exit(f"Unknown node set {n!r}. "
+                     f"Known: {', '.join(NODE_SETS)}, or a git URL.")
     tok = os.environ.get("HF_TOKEN", "").strip()
 
     print(f"Offer {args.offer_id}")
     print(f"  image      {args.image}")
     print(f"  disk       {args.disk} GB")
     print(f"  setup repo {SETUP_REPO}")
-    print(f"  models     {groups or 'everything in install_all.py'}")
+    print(f"  models     {groups if groups != 'none' else 'none'}"
+          if groups else "  models     everything in install_all.py")
+    if nodes:
+        print(f"  nodes      {len(nodes)}")
+        for n in nodes:
+            print(f"             {n.rsplit('/', 1)[-1][:-4]}")
 
-    needs_token = (not groups) or any(
-        g.startswith("ltx") for g in groups.split(","))
+    needs_token = groups != "none" and ((not groups) or any(
+        g.startswith("ltx") for g in groups.split(",")))
     if needs_token and not os.environ.get("HF_TOKEN", "").strip():
         print("\n  !! No HF_TOKEN set. The LTX-2.5 and DFR files are gated by")
         print("     Lightricks, so they WILL fail and the box will sit idle.")
@@ -396,6 +443,8 @@ def cmd_rent(args):
         env["HF_TOKEN"] = tok
     if groups:
         env["COMFY_GROUPS"] = groups
+    if nodes:
+        env["COMFY_NODES"] = ",".join(nodes)
 
     body = {
         "client_id": "me",
@@ -422,9 +471,14 @@ def cmd_rent(args):
 
     iid = res.get("new_contract")
     print(f"\nRented. Instance {iid}.")
-    print("It is now installing models and copying workflows by itself.")
+    if groups == "none" and nodes:
+        print("It is installing the node packs and copying workflows.")
+        print("No models: SeedVR2 fetches its own on the first run, which is")
+        print("why that run takes longer than the ones after it.")
+    else:
+        print("It is now installing models and copying workflows by itself.")
     print(f"\n  python3 vast_agent.py open {iid}          <- how to open it")
-    if groups and groups != "all":
+    if groups and groups not in ("all", "none"):
         print("\nTo add the rest later, on the machine:")
         print("  COMFY_GROUPS=ltx,ltx_dfr python3 /workspace/setup/install_all.py")
     print(f"  python3 vast_agent.py status")
@@ -688,6 +742,12 @@ def main():
                         "ltx, h3, dfr, or the exact group names. Default: "
                         "everything switched on in install_all.py (~150 GB). "
                         'e.g. --models qwen  pulls ~40 GB and is quick.')
+    r.add_argument("--preset", choices=sorted(PRESETS),
+                   help="a ready-made combination. upscale: the SeedVR2 and "
+                        "VideoHelperSuite node packs, no models, 60 GB disk.")
+    r.add_argument("--nodes", metavar="LIST",
+                   help="custom node packs to install: "
+                        + ", ".join(NODE_SETS) + ", or git URLs")
     r.add_argument("--template", metavar="HASH",
                    help="rent from a Vast template instead of the built-in "
                         "ComfyUI config. Find one with  vast_agent.py "

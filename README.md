@@ -73,6 +73,34 @@ consistency LoRA, transparent PNG.
 - **H3 vertical variants**: 768 x 1344.
 - **Qwen**: unchanged.
 
+## Upscaling videos, nothing else
+
+    python vast_agent.py rent <offer> --preset upscale
+
+No ComfyUI models at all. It installs two custom node packs and sets the
+disk to 60 GB:
+
+- **ComfyUI-SeedVR2_VideoUpscaler** (numz) — does the upscaling
+- **ComfyUI-VideoHelperSuite** (Kosinkadink) — loads and saves the video
+  with its audio
+
+SeedVR2 downloads its own model on the first run, so that run is slower
+than the ones after it. Start with the **3B** model. A 24 GB card is
+enough — an RTX 4090 or 3090.
+
+The node graph: **Load Video -> SeedVR2 Video Upscaler -> Video Combine**,
+with the audio line from Load Video straight to Video Combine. The upscaler
+also needs its two loader nodes, one for the DiT model and one for the VAE.
+SeedVR2 ships an example workflow; open that as a starting point.
+
+Other node packs, without the preset:
+
+    python vast_agent.py rent <offer> --models none --nodes upscale
+    python vast_agent.py rent <offer> --nodes https://github.com/you/your-nodes.git
+
+`--nodes` takes set names or git URLs, and installs each pack's
+`requirements.txt` into ComfyUI's own venv.
+
 ## Installing only some models
 
 The full set is ~150 GB and takes 25-40 minutes. To get working sooner,

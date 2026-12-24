@@ -52,7 +52,10 @@ ENABLE = {
 # "all" for everything switched on here.
 #   COMFY_GROUPS=qwen21 python3 install_all.py     # ~40 GB, minutes not an hour
 _groups = os.environ.get("COMFY_GROUPS", "").strip()
-if _groups and _groups.lower() != "all":
+if _groups.lower() in ("none", "skip", "-"):
+    print("COMFY_GROUPS=none: skipping model downloads entirely.")
+    ENABLE = {k: False for k in ENABLE}
+elif _groups and _groups.lower() != "all":
     picked = {g.strip() for g in _groups.split(",") if g.strip()}
     unknown = picked - set(ENABLE)
     if unknown:
